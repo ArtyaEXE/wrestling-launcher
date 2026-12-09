@@ -1,6 +1,6 @@
 ﻿; WWF WrestleMania per-user setup. App state and games live outside {app}.
 #ifndef AppVersion
-  #define AppVersion "0.4.0"
+  #define AppVersion "0.4.1"
 #endif
 #ifndef PublishDir
   #error Pass /DPublishDir=<self-contained publish directory>
@@ -21,7 +21,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.22000
+; Windows 10 version 1607 is the earliest Windows 10 build listed for .NET 10.
+MinVersion=10.0.14393
 UninstallFilesDir={code:UninstallDirectory}
 UninstallDisplayName=WWF WrestleMania Launcher
 UninstallDisplayIcon={app}\WwfLauncher.exe
