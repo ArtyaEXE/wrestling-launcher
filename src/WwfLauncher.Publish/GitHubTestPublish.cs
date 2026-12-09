@@ -15,7 +15,10 @@ internal static class GitHubTestPublish
         var packageDir = Path.GetFullPath(args[3]);
         var destination = Path.GetFullPath(args[4]);
         var keyPath = Environment.GetEnvironmentVariable("WWF_GITHUB_TEST_PRIVATE_KEY")
-                      ?? throw new InvalidOperationException("Укажите путь WWF_GITHUB_TEST_PRIVATE_KEY.");
+                      ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                          "WWFReleaseSigning", "test-private.pem");
+        if (!File.Exists(keyPath))
+            throw new InvalidOperationException("Закрытый ключ издателя не найден.");
         using var rsa = RSA.Create();
         rsa.ImportFromPem(File.ReadAllText(keyPath));
         if (rsa.KeySize < 2048)

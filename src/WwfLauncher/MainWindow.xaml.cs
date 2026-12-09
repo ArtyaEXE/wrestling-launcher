@@ -75,8 +75,7 @@ public partial class MainWindow : Window
         Loaded += (sender, args) =>
         {
             Initialize();
-            if (GitHubTestConnection.HasToken)
-                RefreshClick(sender, args);
+            RefreshClick(sender, args);
         };
         Activated += (_, _) =>
         {
@@ -198,8 +197,7 @@ public partial class MainWindow : Window
                 ? $"Подключена существующая установка: {target}"
                 : $"Папка установки: {target}");
             Refresh();
-            if (GitHubTestConnection.HasToken)
-                RefreshClick(sender, e);
+            RefreshClick(sender, e);
         }
         catch (Exception ex)
         {
@@ -209,64 +207,6 @@ public partial class MainWindow : Window
 
     private void ChangeFolderClick(object sender, RoutedEventArgs e) => ShowSetup();
 
-    private void GitHubAccessClick(object sender, RoutedEventArgs e)
-    {
-        var password = new PasswordBox { Margin = new Thickness(0, 12, 0, 12) };
-        var save = new Button { Content = "Сохранить", IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
-        var forget = new Button { Content = "Забыть токен", Margin = new Thickness(0, 0, 8, 0) };
-        var cancel = new Button { Content = "Отмена", IsCancel = true };
-        var buttons = new WrapPanel();
-        buttons.Children.Add(save);
-        buttons.Children.Add(forget);
-        buttons.Children.Add(cancel);
-        var layout = new StackPanel { Margin = new Thickness(20) };
-        layout.Children.Add(new TextBlock
-        {
-            Text = "Токен GitHub для чтения релизов ArtyaEXE/wrestling",
-            TextWrapping = TextWrapping.Wrap,
-        });
-        layout.Children.Add(password);
-        layout.Children.Add(buttons);
-
-        var dialog = new Window
-        {
-            Owner = this, Title = "Доступ к Test", Width = 490, SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = Background, ShowInTaskbar = false, Content = layout,
-        };
-        save.Click += (_, _) =>
-        {
-            try
-            {
-                GitHubTestConnection.StoreToken(password.Password);
-                dialog.DialogResult = true;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(dialog, ex.Message, "Токен не сохранён", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        };
-        forget.Click += (_, _) =>
-        {
-            try
-            {
-                GitHubTestConnection.ForgetToken();
-                _githubTestUpdate = null;
-                SetStatus("Сохранённый токен Test удалён.");
-                dialog.DialogResult = false;
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(dialog, ex.Message, "Токен не удалён", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        };
-        dialog.Loaded += (_, _) => password.Focus();
-        if (dialog.ShowDialog() == true)
-            RefreshClick(sender, e);
-        else
-            Refresh();
-    }
-
     private async void RefreshClick(object sender, RoutedEventArgs e)
     {
         if (_busy || _checkingGitHub)
@@ -274,13 +214,6 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_settings.InstallRoot))
         {
             Refresh();
-            return;
-        }
-
-        if (!GitHubTestConnection.HasToken)
-        {
-            Refresh();
-            SetStatus("Для приватных релизов нажмите «Доступ к Test…».");
             return;
         }
 

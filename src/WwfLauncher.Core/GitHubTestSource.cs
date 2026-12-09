@@ -1,15 +1,15 @@
 using System.Globalization;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace WwfLauncher.Core;
 
-public sealed record GitHubTestUpdate(GitHubTestPackage Package, long ArchiveId);
+public sealed record GitHubTestUpdate(GitHubTestPackage Package);
 
-public sealed class GitHubTestSource(HttpClient http, string repository, string publicKey, string? token)
+public sealed class GitHubTestSource(HttpClient http, string repository, string publicKey)
 {
     private string RepoPath()
     {
@@ -17,38 +17,41 @@ public sealed class GitHubTestSource(HttpClient http, string repository, string 
         if (parts.Length != 2 || parts.Any(part => part.Length == 0 || part is "." or ".."
             || part.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '-' and not '_' and not '.')))
             throw new InvalidOperationException("Репозиторий Test должен быть в формате владелец/репозиторий.");
-        return $"repos/{parts[0]}/{parts[1]}";
+        return $"{parts[0]}/{parts[1]}";
     }
 
     public async Task<GitHubTestUpdate?> FindAsync(int minimum, CancellationToken ct)
     {
-        var api = RepoPath();
-        using var response = await SendAsync($"{api}/releases?per_page=50", "application/vnd.github+json", ct);
-        using var document = JsonDocument.Parse(await ReadLimitedAsync(response.Content, 4 * 1024 * 1024, ct));
-        var candidates = document.RootElement.EnumerateArray()
-            .Where(release => !release.GetProperty("draft").GetBoolean())
-            .Select(release => (Release: release, Version: ParseTag(release.GetProperty("tag_name").GetString())))
-            .Where(release => release.Version > minimum)
-            .OrderByDescending(release => release.Version);
-
-        foreach (var (release, version) in candidates)
+        var releases = $"https://github.com/{RepoPath()}/releases";
+        using var request = new HttpRequestMessage(HttpMethod.Get, releases + ".atom");
+        SetHeaders(request, "application/atom+xml");
+        using var response = EnsureSuccess(await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct));
+        var bytes = await ReadLimitedAsync(response.Content, 4 * 1024 * 1024, ct);
+        using var input = new MemoryStream(bytes);
+        using var reader = XmlReader.Create(input, new XmlReaderSettings
         {
-            var assets = release.GetProperty("assets").EnumerateArray().ToList();
-            var signature = FindAsset(assets, GitHubTestPackage.SignatureName);
-            var archive = FindAsset(assets, GitHubTestPackage.ArchiveName);
-            if (signature is null || archive is null)
-                continue;
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = 4 * 1024 * 1024,
+        });
+        var feed = XDocument.Load(reader);
+        XNamespace atom = "http://www.w3.org/2005/Atom";
+        var tagPrefix = releases + "/tag/";
+        var version = feed.Descendants(atom + "entry").Elements(atom + "link")
+            .Select(link => (string?)link.Attribute("href"))
+            .Where(href => href is not null && href.StartsWith(tagPrefix, StringComparison.OrdinalIgnoreCase))
+            .Select(href => ParseTag(href![tagPrefix.Length..]))
+            .DefaultIfEmpty(0)
+            .Max();
+        if (version <= minimum)
+            return null;
 
-            using var signedContent = await DownloadAssetAsync(signature.Value.GetProperty("id").GetInt64(), ct);
-            var jws = Encoding.UTF8.GetString(await ReadLimitedAsync(signedContent.Content, 32 * 1024, ct));
-            using var key = RSA.Create();
-            key.ImportFromPem(publicKey);
-            var package = GitHubTestPackage.Verify(jws, key, repository, version);
-            if (archive.Value.GetProperty("size").GetInt64() != package.ArchiveBytes)
-                throw new InvalidDataException("Размер архива GitHub отличается от подписанного размера.");
-            return new GitHubTestUpdate(package, archive.Value.GetProperty("id").GetInt64());
-        }
-        return null;
+        using var signedContent = await DownloadAssetAsync(version, GitHubTestPackage.SignatureName, ct);
+        var jws = Encoding.UTF8.GetString(await ReadLimitedAsync(signedContent.Content, 32 * 1024, ct));
+        using var key = RSA.Create();
+        key.ImportFromPem(publicKey);
+        var package = GitHubTestPackage.Verify(jws, key, repository, version);
+        return new GitHubTestUpdate(package);
     }
 
     public async Task<PackageManifest> ImportAsync(GitHubTestUpdate update, SourceCatalog catalog, CancellationToken ct)
@@ -65,7 +68,7 @@ public sealed class GitHubTestSource(HttpClient http, string repository, string 
         Directory.CreateDirectory(scratch);
         try
         {
-            using var response = await DownloadAssetAsync(update.ArchiveId, ct);
+            using var response = await DownloadAssetAsync(package.Version, GitHubTestPackage.ArchiveName, ct);
             await using (var input = await response.Content.ReadAsStreamAsync(ct))
             await using (var output = File.Create(archivePath))
                 await GitHubTestPackage.CopyBoundedAsync(input, output, package.ArchiveBytes, ct);
@@ -87,10 +90,10 @@ public sealed class GitHubTestSource(HttpClient http, string repository, string 
         }
     }
 
-    private async Task<HttpResponseMessage> DownloadAssetAsync(long id, CancellationToken ct)
+    private async Task<HttpResponseMessage> DownloadAssetAsync(int version, string name, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, ApiUri($"{RepoPath()}/releases/assets/{id}"));
-        SetHeaders(request, "application/octet-stream", authorize: true);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://github.com/{RepoPath()}/releases/download/test-{version}/{name}");
+        SetHeaders(request, "application/octet-stream");
         var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (response.StatusCode != HttpStatusCode.Redirect)
             return EnsureSuccess(response);
@@ -102,7 +105,7 @@ public sealed class GitHubTestSource(HttpClient http, string repository, string 
             throw new InvalidDataException("GitHub вернул неподдерживаемый адрес скачивания.");
 
         using var redirected = new HttpRequestMessage(HttpMethod.Get, location);
-        SetHeaders(redirected, "application/octet-stream", authorize: false);
+        SetHeaders(redirected, "application/octet-stream");
         try
         {
             return EnsureSuccess(await http.SendAsync(redirected, HttpCompletionOption.ResponseHeadersRead, ct));
@@ -113,13 +116,6 @@ public sealed class GitHubTestSource(HttpClient http, string repository, string 
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, string accept, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, ApiUri(path));
-        SetHeaders(request, accept, authorize: true);
-        return EnsureSuccess(await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct));
-    }
-
     private static HttpResponseMessage EnsureSuccess(HttpResponseMessage response)
     {
         if (response.IsSuccessStatusCode)
@@ -127,32 +123,20 @@ public sealed class GitHubTestSource(HttpClient http, string repository, string 
         var status = (int)response.StatusCode;
         response.Dispose();
         throw new IOException(status is 401 or 403 or 404
-            ? $"GitHub отклонил запрос ({status}). Проверьте доступ к репозиторию Test."
+            ? $"GitHub отклонил запрос ({status}). Проверьте, что Test опубликован в открытом репозитории."
             : $"GitHub вернул HTTP {status}.");
     }
 
-    private void SetHeaders(HttpRequestMessage request, string accept, bool authorize)
+    private static void SetHeaders(HttpRequestMessage request, string accept)
     {
         request.Headers.UserAgent.ParseAdd("WwfLauncher/0.2");
         request.Headers.Accept.ParseAdd(accept);
-        if (authorize && !string.IsNullOrWhiteSpace(token))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Trim());
     }
-
-    private static Uri ApiUri(string path) => new($"https://api.github.com/{path}");
 
     private static int ParseTag(string? tag) =>
         tag is not null && tag.StartsWith("test-", StringComparison.Ordinal)
         && int.TryParse(tag.AsSpan(5), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
             ? version : 0;
-
-    private static JsonElement? FindAsset(IEnumerable<JsonElement> assets, string name)
-    {
-        foreach (var asset in assets)
-            if (string.Equals(asset.GetProperty("name").GetString(), name, StringComparison.Ordinal))
-                return asset;
-        return null;
-    }
 
     private static async Task<byte[]> ReadLimitedAsync(HttpContent content, int limit, CancellationToken ct)
     {

@@ -2,7 +2,6 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using WwfLauncher.Core;
 
 namespace WwfLauncher.Acceptance;
@@ -10,7 +9,6 @@ namespace WwfLauncher.Acceptance;
 internal static class GitHubTestAcceptance
 {
     private const string Repo = "example/wrestling-test";
-    private const string SyntheticToken = "fixture-read-token";
     private const string Redirect = "https://release-assets.githubusercontent.com/fixture";
 
     public static async Task RunAsync()
@@ -39,7 +37,7 @@ internal static class GitHubTestAcceptance
             Hashing.Sha256File(archive), DateTimeOffset.UtcNow.AddDays(1));
         var handler = new FixtureHandler(description.Sign(key), archiveBytes);
         using var http = new HttpClient(handler);
-        var source = new GitHubTestSource(http, Repo, key.ExportSubjectPublicKeyInfoPem(), SyntheticToken);
+        var source = new GitHubTestSource(http, Repo, key.ExportSubjectPublicKeyInfoPem());
 
         var update = await source.FindAsync(1, default);
         Require(update?.Package.Version == 2, "Подписанный test-2 обнаружен.");
@@ -57,7 +55,7 @@ internal static class GitHubTestAcceptance
             "После скачивания штатный установщик включил Test №2 и сохранил №1.");
         Require(store.Current(Channels.Stable) == 1 && Hashing.Sha256File(stableExe) == stableHash
                 && await File.ReadAllTextAsync(settings) == "keep stable settings", "Stable и профиль сохранились.");
-        Require(handler.RedirectWithoutToken, "На адрес выдачи файла токен не передавался.");
+        Require(handler.RedirectWithoutToken, "Проверка и загрузка релиза выполняются без авторизации.");
 
         handler.Jws = (description with { ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(-1) }).Sign(key);
         await RejectAsync(() => source.FindAsync(1, default));
@@ -118,26 +116,17 @@ internal static class GitHubTestAcceptance
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var uri = request.RequestUri ?? throw new InvalidOperationException("Нет адреса запроса.");
-            if (uri.Host == "api.github.com")
+            if (request.Headers.Authorization is not null)
+                throw new InvalidOperationException("Запросы к открытому Test должны выполняться без авторизации.");
+            if (uri.Host == "github.com")
             {
-                if (request.Headers.Authorization?.Parameter != SyntheticToken)
-                    throw new InvalidOperationException("GitHub API должен получить токен фикстуры.");
-                if (uri.AbsolutePath.EndsWith("/releases", StringComparison.Ordinal))
-                    return Task.FromResult(Ok(new StringContent(JsonSerializer.Serialize(new[]
-                    {
-                        new
-                        {
-                            draft = false, tag_name = "test-2",
-                            assets = new object[]
-                            {
-                                new { name = GitHubTestPackage.SignatureName, id = 11L, size = 0L },
-                                new { name = GitHubTestPackage.ArchiveName, id = 12L, size = (long)archive.Length },
-                            },
-                        },
-                    }), Encoding.UTF8, "application/json")));
-                if (uri.AbsolutePath.EndsWith("/assets/11", StringComparison.Ordinal))
+                if (uri.AbsolutePath.EndsWith("/releases.atom", StringComparison.Ordinal))
+                    return Task.FromResult(Ok(new StringContent(
+                        $"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="https://github.com/{Repo}/releases/tag/test-2" /></entry></feed>""",
+                        Encoding.UTF8, "application/atom+xml")));
+                if (uri.AbsolutePath.EndsWith("/" + GitHubTestPackage.SignatureName, StringComparison.Ordinal))
                     return Task.FromResult(Ok(new StringContent(Jws)));
-                if (uri.AbsolutePath.EndsWith("/assets/12", StringComparison.Ordinal))
+                if (uri.AbsolutePath.EndsWith("/" + GitHubTestPackage.ArchiveName, StringComparison.Ordinal))
                 {
                     var response = new HttpResponseMessage(HttpStatusCode.Redirect);
                     response.Headers.Location = new Uri(Redirect);

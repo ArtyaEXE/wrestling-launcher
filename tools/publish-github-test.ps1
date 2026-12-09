@@ -1,15 +1,14 @@
 ﻿param(
     [Parameter(Mandatory = $true)][ValidateRange(1, 2147483647)][int]$Version,
-    [string]$Repository = $env:WWF_GITHUB_TEST_REPO,
+    [string]$Repository = 'ArtyaEXE/wrestling',
     [string]$SourceRoot,
-    [string]$TokenFile,
     [switch]$PrepareOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 if (!$Repository -or $Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
-    throw 'Укажите приватный репозиторий через WWF_GITHUB_TEST_REPO или -Repository.'
+    throw 'Укажите репозиторий в формате владелец/имя.'
 }
 if (!$SourceRoot) {
     $homeDir = $env:WWF_LAUNCHER_HOME
@@ -27,22 +26,11 @@ if (!(Test-Path -LiteralPath (Join-Path $output 'wwf-test-release.jws')) -or
 }
 if ($PrepareOnly) { Write-Host $output; exit 0 }
 
-$priorToken = $env:GH_TOKEN
-if ($TokenFile) {
-    $text = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $TokenFile).Path)
-    $matchesFound = [regex]::Matches($text, '\b(?:github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9_]+)\b')
-    if ($matchesFound.Count -ne 1) { throw 'В файле должен быть ровно один токен GitHub.' }
-    $env:GH_TOKEN = $matchesFound[0].Value
+$actual = gh repo view $Repository --json nameWithOwner --jq '.nameWithOwner'
+if ($LASTEXITCODE -ne 0 -or $actual -ne $Repository) {
+    throw 'Не удалось подтвердить репозиторий публикации.'
 }
-try {
-    $visibility = gh repo view $Repository --json visibility --jq '.visibility'
-    if ($LASTEXITCODE -ne 0 -or $visibility -ne 'PRIVATE') {
-        throw 'Публикация Test требует доступа к приватному репозиторию.'
-    }
-    $archive = Join-Path $output 'wwf-test-win-x64.zip'
-    $signature = Join-Path $output 'wwf-test-release.jws'
-    gh release create $tag $archive $signature --repo $Repository --target master --prerelease --title "WWF Test $Version" --notes "WWF Test $Version"
-    exit $LASTEXITCODE
-} finally {
-    $env:GH_TOKEN = $priorToken
-}
+$archive = Join-Path $output 'wwf-test-win-x64.zip'
+$signature = Join-Path $output 'wwf-test-release.jws'
+gh release create $tag $archive $signature --repo $Repository --target master --prerelease --title "WWF Test $Version" --notes "WWF Test $Version"
+exit $LASTEXITCODE
