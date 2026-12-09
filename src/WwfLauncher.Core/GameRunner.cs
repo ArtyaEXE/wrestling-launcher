@@ -65,6 +65,7 @@ public sealed class GameRunner
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        startInfo.Environment.Remove("WWF_GITHUB_TOKEN");
         startInfo.ArgumentList.Add("--main-menu");
         if (safeVideo)
             startInfo.ArgumentList.Add("--safe-video");

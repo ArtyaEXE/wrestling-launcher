@@ -12,7 +12,12 @@ internal static class Program
     {
         try
         {
-            return Run(Options.Parse(args));
+            return args.FirstOrDefault() switch
+            {
+                "--github-test" => GitHubTestPublish.Prepare(args),
+                "--new-signing-key" => GitHubTestPublish.GenerateKey(args),
+                _ => Run(Options.Parse(args)),
+            };
         }
         catch (Exception ex)
         {

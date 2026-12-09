@@ -104,6 +104,58 @@ tools\publish-launcher.cmd -Version 0.2.0
 прежняя версия возвращается на место и запускается снова.
 
 
+## Закрытый Test через GitHub Releases
+
+Этот режим добавляет GitHub как источник канала **Test**. Stable и локальный источник остаются доступны офлайн. При запуске лаунчер проверяет подписанное описание релиза. Нажатие «Установить» или «Обновить» на карточке Test скачивает комплект и передаёт его существующему установщику. Локальный Windows-канал самообновления лаунчера остаётся прежним.
+
+### Публикация
+
+Для репозитория использовать отдельный закрытый доступ на запись. Назначить ему одну ветку `master` и выбрать новый номер Test, который выше установленных и опубликованных номеров. Каждый следующий релиз получает новый тег `test-N`. Команда публикации принимает готовый пакет из локального каталога `source\test\N`. В публичный доступ эту схему не переводить, пока не утверждён состав игровых файлов.
+
+Создать отдельный ключ подписи один раз на машине издателя. Закрытый PEM хранится у издателя вне Git, а открытый PEM передаётся тестеру по доверенному каналу вместе с установщиком. Токен GitHub отвечает за доступ к файлам, а подпись подтверждает происхождение обновления.
+
+```powershell
+$signingDir = Join-Path $env:LOCALAPPDATA 'WWF\release-signing'
+New-Item -ItemType Directory -Path $signingDir -Force | Out-Null
+$env:WWF_GITHUB_TEST_PRIVATE_KEY = Join-Path $signingDir 'test-private.pem'
+$publicKey = Join-Path $signingDir 'test-public.pem'
+dotnet run --project src/WwfLauncher.Publish -c Release -- --new-signing-key $env:WWF_GITHUB_TEST_PRIVATE_KEY $publicKey
+```
+
+Пакет и подпись формируются автоматически. `-SourceRoot` задаёт каталог с подпапкой `test`, если пакет подготовлен вне обычного источника. При уже выполненном `gh auth login` параметр `-TokenFile` можно опустить.
+
+```powershell
+tools\publish-github-test.cmd -Repository ArtyaEXE/wrestling-launcher -Version 3 -TokenFile "<локальный файл токена>"
+```
+
+`-PrepareOnly` собирает `wwf-test-win-x64.zip` и `wwf-test-release.jws`, но не публикует их. Выход сохраняется в `.local/github-release/<репозиторий>/test-N`. Файлы выкладываются в приватный GitHub Release `test-N` как два вложения. Подписанное описание действительно 30 дней. Для нового или повторно предложенного выпуска использовать следующий номер Test.
+
+### Первый запуск у тестера
+
+В приватном репозитории тестеру нужен доступ на чтение содержимого. Использовать отдельный токен чтения с доступом только к репозиторию релизов. Перед первым запуском задать репозиторий и путь к доверенному открытому ключу. Токен вводится в текущую сессию PowerShell и не записывается в настройки лаунчера.
+
+```powershell
+$env:WWF_GITHUB_TEST_REPO = 'ArtyaEXE/wrestling-launcher'
+$env:WWF_GITHUB_TEST_PUBLIC_KEY = 'C:\путь\к\test-public.pem'
+$readerCredential = Get-Credential -UserName 'github' -Message 'В поле пароля введите токен чтения приватных релизов'
+$env:WWF_GITHUB_TOKEN = $readerCredential.GetNetworkCredential().Password
+try {
+    Start-Process -FilePath '.\dist\win-x64-github-test\WwfLauncher.exe'
+} finally {
+    Remove-Item Env:\WWF_GITHUB_TOKEN -ErrorAction SilentlyContinue
+}
+```
+
+После первого запуска проверка каталога также доступна по кнопке «Проверить версии». Эта версия использует параметры текущего процесса. Для приватных загрузок из ярлыка после перезапуска Windows потребуется отдельное хранение токена или вход пользователя. Уже установленные версии запускаются без GitHub. До широкого выпуска остаются проверка на втором ПК, UX входа и процедура замены доверенного ключа.
+
+Приёмка загрузки, проверки подписи и установки на фикстуре GitHub без сети
+
+```powershell
+dotnet run --project src/WwfLauncher.Acceptance -c Release -- --github-test
+```
+
+[GitHub Releases API](https://docs.github.com/en/rest/releases/releases), [скачивание release assets](https://docs.github.com/en/rest/releases/assets), [JWS RS256](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3).
+
 ## Приёмка
 
 ```powershell

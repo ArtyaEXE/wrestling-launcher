@@ -19,7 +19,10 @@ internal static class Program
 
         try
         {
-            Run(baseFolder, sourceRoot);
+            if (args.FirstOrDefault() == "--github-test")
+                GitHubTestAcceptance.RunAsync().GetAwaiter().GetResult();
+            else
+                Run(baseFolder, sourceRoot);
         }
         catch (Exception ex)
         {

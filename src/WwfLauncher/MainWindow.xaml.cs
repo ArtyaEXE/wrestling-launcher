@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -9,6 +11,7 @@ namespace WwfLauncher;
 
 public partial class MainWindow : Window
 {
+    private static readonly HttpClient GitHubHttp = new(new HttpClientHandler { AllowAutoRedirect = false });
     private readonly Installer _installer = new();
     private readonly GameRunner _runner;
     private readonly Card _stable;
@@ -16,6 +19,8 @@ public partial class MainWindow : Window
     private LauncherUpdateInfo? _launcherUpdate;
     private LauncherSettings _settings = new();
     private bool _busy;
+    private bool _checkingGitHub;
+    private GitHubTestUpdate? _githubTestUpdate;
 
     private sealed class Card
     {
@@ -67,7 +72,12 @@ public partial class MainWindow : Window
             Rollback = TestRollbackButton,
         };
 
-        Loaded += (_, _) => Initialize();
+        Loaded += (sender, args) =>
+        {
+            Initialize();
+            if (GitHubTestSource.ConfiguredRepository is not null)
+                RefreshClick(sender, args);
+        };
         Activated += (_, _) =>
         {
             if (!_busy && _settings.SetupCompleted && ChannelsPanel.Visibility == Visibility.Visible)
@@ -188,6 +198,8 @@ public partial class MainWindow : Window
                 ? $"Подключена существующая установка: {target}"
                 : $"Папка установки: {target}");
             Refresh();
+            if (GitHubTestSource.ConfiguredRepository is not null)
+                RefreshClick(sender, e);
         }
         catch (Exception ex)
         {
@@ -197,7 +209,46 @@ public partial class MainWindow : Window
 
     private void ChangeFolderClick(object sender, RoutedEventArgs e) => ShowSetup();
 
-    private void RefreshClick(object sender, RoutedEventArgs e) => Refresh();
+    private async void RefreshClick(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _checkingGitHub)
+            return;
+        if (string.IsNullOrWhiteSpace(_settings.InstallRoot) || string.IsNullOrWhiteSpace(GitHubTestSource.ConfiguredRepository))
+        {
+            Refresh();
+            return;
+        }
+
+        _checkingGitHub = true;
+        _githubTestUpdate = null;
+        Refresh();
+        SetStatus("Проверяю версии Test на GitHub.");
+        try
+        {
+            var store = new ChannelStore(_settings.InstallRoot);
+            var catalog = new SourceCatalog(_settings.EffectiveSourceRoot);
+            var latestKnown = Math.Max(catalog.Latest(Channels.Test)?.Version ?? 0,
+                Math.Max(store.Current(Channels.Test) ?? 0, store.Previous(Channels.Test) ?? 0));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            _githubTestUpdate = await GitHubTestSource.FromEnvironment(GitHubHttp).FindAsync(latestKnown, deadline.Token);
+            SetStatus(_githubTestUpdate is { } update
+                ? $"На GitHub доступен Test {update.Package.Version}."
+                : "На GitHub нет более новой версии Test.");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("GitHub не ответил вовремя.");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Не удалось проверить Test на GitHub — " + ex.Message);
+        }
+        finally
+        {
+            _checkingGitHub = false;
+            Refresh();
+        }
+    }
 
     private async void UpdateLauncherClick(object sender, RoutedEventArgs e)
     {
@@ -276,16 +327,20 @@ public partial class MainWindow : Window
     {
         var installed = store.Current(card.Channel);
         var latest = catalog.Latest(card.Channel);
+        var remote = RemoteTestNewerThanLocal(card.Channel, latest);
+        var availableVersion = remote?.Package.Version ?? latest?.Version;
         var installedManifest = installed is null ? null : catalog.Get(card.Channel, installed.Value);
 
         card.Installed.Text = installed is null
             ? "Не установлено"
             : $"Установлено: версия {installed}" + (installedManifest is null ? string.Empty : $" · {installedManifest.BuildId}");
-        card.Available.Text = latest is null
+        card.Available.Text = remote is not null
+            ? $"Доступно на GitHub: Test {remote.Package.Version} · {remote.Package.BuildId}"
+            : latest is null
             ? $"В источнике нет версий: {catalog.ChannelDir(card.Channel)}"
             : $"Доступно: версия {latest.Version} · {latest.BuildId}";
 
-        var notes = latest?.Notes ?? installedManifest?.Notes;
+        var notes = remote is null ? latest?.Notes ?? installedManifest?.Notes : null;
         card.Notes.Text = notes ?? string.Empty;
         card.NotesPanel.Visibility = string.IsNullOrWhiteSpace(notes) ? Visibility.Collapsed : Visibility.Visible;
 
@@ -296,25 +351,25 @@ public partial class MainWindow : Window
         else
             card.Status.Text = string.Empty;
 
-        if (latest is null)
+        if (availableVersion is null)
         {
             card.Install.Content = "Нет версий";
             card.Install.IsEnabled = false;
         }
-        else if (installed == latest.Version)
+        else if (installed == availableVersion)
         {
             card.Install.Content = "Установлена свежая версия";
             card.Install.IsEnabled = false;
         }
         else
         {
-            card.Install.Content = installed is null ? $"Установить версию {latest.Version}" : $"Обновить до версии {latest.Version}";
+            card.Install.Content = installed is null ? $"Установить версию {availableVersion}" : $"Обновить до версии {availableVersion}";
             card.Install.IsEnabled = !_busy;
         }
 
-        card.Available.Visibility = installed is not null && installed == latest?.Version ? Visibility.Collapsed : Visibility.Visible;
+        card.Available.Visibility = installed is not null && installed == availableVersion ? Visibility.Collapsed : Visibility.Visible;
         card.Status.Visibility = string.IsNullOrEmpty(card.Status.Text) ? Visibility.Collapsed : Visibility.Visible;
-        card.Install.Visibility = installed is not null && installed == latest?.Version ? Visibility.Collapsed : Visibility.Visible;
+        card.Install.Visibility = installed is not null && installed == availableVersion ? Visibility.Collapsed : Visibility.Visible;
         card.Install.Style = (Style)FindResource(installed is null ? (object)"PrimaryButton" : typeof(Button));
         card.Play.Visibility = installed is null ? Visibility.Collapsed : Visibility.Visible;
         card.Play.IsEnabled = !_busy && installed is not null && store.CurrentVersionDir(card.Channel) is not null;
@@ -340,7 +395,8 @@ public partial class MainWindow : Window
 
         var catalog = new SourceCatalog(_settings.EffectiveSourceRoot);
         var latest = catalog.Latest(channel);
-        if (latest is null)
+        var remote = RemoteTestNewerThanLocal(channel, latest);
+        if (latest is null && remote is null)
         {
             SetStatus($"В источнике нет версий канала {Channels.Display(channel)}.");
             return;
@@ -351,10 +407,23 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            var progress = new Progress<InstallProgress>(p =>
-                SetStatus($"{display} {latest.Version}: {p.Stage}", p.Fraction));
-            await Task.Run(() => _installer.InstallAsync(latest, catalog.PackageDir(channel, latest.Version), store, progress));
-            SetStatus($"{display}: установлена версия {latest.Version} ({latest.BuildId}).");
+            if (remote is not null)
+            {
+                SetStatus($"Скачиваю и проверяю Test {remote.Package.Version} с GitHub.");
+                using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+                latest = await Task.Run(() =>
+                    GitHubTestSource.FromEnvironment(GitHubHttp).ImportAsync(remote, catalog, deadline.Token));
+                _githubTestUpdate = null;
+            }
+
+            var package = latest ?? throw new InvalidOperationException("Нет готового пакета.");
+            var progress = new Progress<InstallProgress>(p => SetStatus($"{display} {package.Version}: {p.Stage}", p.Fraction));
+            await Task.Run(() => _installer.InstallAsync(package, catalog.PackageDir(channel, package.Version), store, progress));
+            SetStatus($"{display}: установлена версия {package.Version} ({package.BuildId}).");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus($"{display}: время загрузки вышло. Повторите попытку.");
         }
         catch (Exception ex)
         {
@@ -366,6 +435,11 @@ public partial class MainWindow : Window
             Refresh();
         }
     }
+
+    private GitHubTestUpdate? RemoteTestNewerThanLocal(string channel, PackageManifest? local) =>
+        channel == Channels.Test && _githubTestUpdate is { } remote
+        && remote.Package.ExpiresUtc > DateTimeOffset.UtcNow && remote.Package.Version > (local?.Version ?? 0)
+            ? remote : null;
 
     private void StablePlayClick(object sender, RoutedEventArgs e) => Play(Channels.Stable);
 
