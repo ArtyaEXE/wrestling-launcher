@@ -1,6 +1,6 @@
 namespace WwfLauncher.Core;
 
-public sealed record VerifyReport(int Version, int Checked, IReadOnlyList<string> Problems)
+public sealed record VerifyReport(int Version, int Checked, IReadOnlyList<string> Problems, bool MissingFiles = false)
 {
     public bool Ok => Problems.Count == 0;
 }
@@ -15,9 +15,13 @@ public static class VersionVerifier
             throw new InvalidOperationException($"Канал {Channels.Display(channel)} не установлен.");
 
         var dir = store.VersionDir(channel, version.Value);
+        if (!Directory.Exists(dir))
+            return new VerifyReport(version.Value, 0, new[] { "нет файлов установленной версии" }, MissingFiles: true);
+
         var manifestPath = Path.Combine(dir, Installer.ManifestFileName);
         if (!File.Exists(manifestPath))
-            return new VerifyReport(version.Value, 0, new[] { "нет manifest.json установленной версии" });
+            return new VerifyReport(version.Value, 0, new[] { "нет manifest.json установленной версии" },
+                MissingFiles: true);
 
         var manifest = PackageManifest.Deserialize(File.ReadAllText(manifestPath));
         var problems = new List<string>();
@@ -41,16 +45,23 @@ public static class VersionVerifier
         return new VerifyReport(version.Value, manifest.Files.Count, problems);
     }
 
-    /// <summary>Возвращает недостающие и повреждённые файлы из пакета. Требует доступный локальный источник.</summary>
+    /// <summary>
+    /// Восстанавливает недостающие и повреждённые файлы из пакета и заново проверяет весь комплект.
+    /// Возвращает число восстановленных файлов; если после копирования проверка не проходит — исключение.
+    /// </summary>
     public static int Repair(PackageManifest manifest, string packageDir, ChannelStore store)
     {
         var dir = store.VersionDir(manifest.Channel, manifest.Version);
         if (!Directory.Exists(dir))
-            throw new DirectoryNotFoundException($"Нет установленной версии: {dir}");
+            throw new InvalidOperationException("Каталог версии отсутствует — нужна полная установка из источника.");
 
         var payload = Path.Combine(packageDir, "payload");
         if (!Directory.Exists(payload))
             throw new DirectoryNotFoundException($"Нет пакета источника: {packageDir}");
+
+        if (!File.Exists(Path.Combine(dir, Installer.ManifestFileName)))
+            File.Copy(Path.Combine(packageDir, Installer.ManifestFileName),
+                Path.Combine(dir, Installer.ManifestFileName), overwrite: true);
 
         var repaired = 0;
         foreach (var file in manifest.Files)
@@ -71,6 +82,11 @@ public static class VersionVerifier
                 throw new InvalidDataException($"После восстановления хеш не совпал: {file.Path}");
             repaired++;
         }
+
+        var report = Verify(store, manifest.Channel);
+        if (!report.Ok)
+            throw new InvalidDataException(
+                "После восстановления проверка не прошла: " + string.Join("; ", report.Problems.Take(5)));
 
         return repaired;
     }

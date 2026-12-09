@@ -157,17 +157,46 @@ internal static class Program
         runner.Stop(Channels.Test);
         Thread.Sleep(500);
 
-        // P2: перенос папки установки
+        // P2: восстановление после полной потери файлов версии
+        var lostVersionDir = store.VersionDir(Channels.Test, 2);
+        Directory.Delete(lostVersionDir, recursive: true);
+        var lost = VersionVerifier.Verify(store, Channels.Test);
+        Check("пропажа файлов версии найдена", lost.MissingFiles && !lost.Ok,
+            lost.Problems.FirstOrDefault() ?? "проблем нет");
+        Install(installer, catalog, store, test2);
+        Check("полная установка заново восстановила комплект", VersionVerifier.Verify(store, Channels.Test).Ok,
+            store.VersionDir(Channels.Test, 2));
+
+        // P2: перенос папки установки с посторонними файлами
         var moved = installRoot + "-moved";
-        var movedFiles = GameMover.Move(installRoot, moved);
-        Check("перенос скопировал и сверил файлы", movedFiles > 0 && Directory.Exists(moved), $"{movedFiles} файлов");
+        var foreignSource = Path.Combine(installRoot, "чужой-файл.txt");
+        File.WriteAllText(foreignSource, "этот файл не относится к установке");
+        Directory.CreateDirectory(moved);
+        var foreignTarget = Path.Combine(moved, "оставить-на-месте.txt");
+        File.WriteAllText(foreignTarget, "файл уже лежал в новой папке");
+
+        var moveResult = GameMover.Move(installRoot, moved);
+        Check("перенос скопировал и сверил файлы", moveResult.Files > 0 && Directory.Exists(moved),
+            $"{moveResult.Files} файлов");
+        Check("посторонний файл остался в старой папке", File.Exists(foreignSource), foreignSource);
+        Check("посторонний файл не скопирован", !File.Exists(Path.Combine(moved, "чужой-файл.txt")),
+            Path.Combine(moved, "чужой-файл.txt"));
+        Check("посторонний файл в новой папке не тронут",
+            File.Exists(foreignTarget) && File.ReadAllText(foreignTarget).Contains("уже лежал"), foreignTarget);
+        Check("перенос перечислил посторонние файлы", moveResult.ForeignInSource.Contains("чужой-файл.txt"),
+            string.Join(", ", moveResult.ForeignInSource));
+
         var movedStore = new ChannelStore(moved);
         Check("после переноса версии целы", VersionVerifier.Verify(movedStore, Channels.Test).Ok, moved);
         Check("указатели каналов перенесены",
             movedStore.Current(Channels.Test) == 2 && movedStore.Current(Channels.Stable) == 1,
             $"test={movedStore.Current(Channels.Test)}, stable={movedStore.Current(Channels.Stable)}");
-        GameMover.DeleteOld(installRoot);
-        Check("старая папка удалена после переноса", !Directory.Exists(installRoot), installRoot);
+
+        GameMover.DeleteManaged(installRoot);
+        Check("данные игры в старой папке удалены",
+            !Directory.Exists(Path.Combine(installRoot, "channels")) && !Directory.Exists(Path.Combine(installRoot, "versions")),
+            installRoot);
+        Check("посторонний файл остался после удаления старых данных", File.Exists(foreignSource), foreignSource);
         installRoot = moved;
 
         Console.WriteLine($"  Test №1: {test1.BuildId} · EXE {test1.Files.First(f => f.Path == "wwf_game.exe").Sha256}");

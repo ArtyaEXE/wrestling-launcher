@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private readonly GameRunner _runner;
     private readonly Card _stable;
     private readonly Card _test;
+    private LauncherUpdateInfo? _launcherUpdate;
     private LauncherSettings _settings = new();
     private bool _busy;
 
@@ -78,6 +79,7 @@ public partial class MainWindow : Window
     {
         _settings = LauncherSettings.Load();
         SafeVideoCheck.IsChecked = _settings.SafeVideo;
+        UpdateLauncherState();
         if (!_settings.SetupCompleted || string.IsNullOrWhiteSpace(_settings.InstallRoot))
             ShowSetup();
         else
@@ -197,6 +199,43 @@ public partial class MainWindow : Window
 
     private void RefreshClick(object sender, RoutedEventArgs e) => Refresh();
 
+    private async void UpdateLauncherClick(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _launcherUpdate is null)
+            return;
+
+        var update = _launcherUpdate;
+        SetBusy(true);
+        try
+        {
+            var staging = Path.Combine(LauncherPaths.LocalRoot, "launcher-update", "staging");
+            await Task.Run(() => LauncherUpdates.Stage(update, staging));
+            SetStatus($"Лаунчер обновится до {update.Version} и перезапустится.");
+            LauncherUpdates.LaunchUpdater(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar), staging,
+                Environment.ProcessId);
+            Application.Current.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Обновление лаунчера не удалось — " + ex.Message);
+            SetBusy(false);
+        }
+    }
+
+    private void UpdateLauncherState()
+    {
+        _launcherUpdate = LauncherUpdates.FindNewer(LauncherUpdates.SourceRoot);
+        if (_launcherUpdate is null)
+        {
+            LauncherUpdateButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LauncherUpdateButton.Content = $"Обновить лаунчер до {_launcherUpdate.Version}";
+        LauncherUpdateButton.Visibility = Visibility.Visible;
+        LauncherUpdateButton.IsEnabled = !_busy;
+    }
+
     private void BrowseSourceClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog
@@ -230,6 +269,7 @@ public partial class MainWindow : Window
 
         UpdateCard(_stable, store, catalog);
         UpdateCard(_test, store, catalog);
+        UpdateLauncherState();
     }
 
     private void UpdateCard(Card card, ChannelStore store, SourceCatalog catalog)
@@ -281,7 +321,7 @@ public partial class MainWindow : Window
         card.Folder.IsEnabled = !_busy;
 
         card.Verify.Visibility = installed is null ? Visibility.Collapsed : Visibility.Visible;
-        card.Verify.IsEnabled = !_busy && installed is not null && store.CurrentVersionDir(card.Channel) is not null;
+        card.Verify.IsEnabled = !_busy && installed is not null;
 
         var previous = store.Previous(card.Channel);
         card.Rollback.Visibility = previous is not null && !_busy ? Visibility.Visible : Visibility.Collapsed;
@@ -435,9 +475,10 @@ public partial class MainWindow : Window
         var manifest = store.Current(channel) is { } version ? catalog.Get(channel, version) : null;
         var canRepair = manifest is not null;
         var detail = string.Join("\n", report.Problems.Take(8));
+        var action = report.MissingFiles ? "Установить версию заново из локального источника?" : "Восстановить недостающие и повреждённые файлы из локального источника?";
         var answer = MessageBox.Show(
             $"Проверка {display}, версия {report.Version}: проблем {report.Problems.Count}.\n\n{detail}" +
-            (canRepair ? "\n\nВосстановить недостающие и повреждённые файлы из локального источника?" : "\n\nЛокальный источник недоступен, восстановление невозможно."),
+            (canRepair ? "\n\n" + action : "\n\nЛокальный источник недоступен, восстановление невозможно."),
             "Проверка файлов", canRepair ? MessageBoxButton.YesNo : MessageBoxButton.OK, MessageBoxImage.Warning);
 
         if (answer != MessageBoxResult.Yes || manifest is null)
@@ -450,12 +491,21 @@ public partial class MainWindow : Window
         try
         {
             var packageDir = catalog.PackageDir(channel, manifest.Version);
-            var repaired = await Task.Run(() => VersionVerifier.Repair(manifest, packageDir, store));
-            SetStatus($"{display}: восстановлено файлов — {repaired}.");
+            if (report.MissingFiles)
+            {
+                await Task.Run(() => _installer.InstallAsync(manifest, packageDir, store));
+                SetStatus($"{display}: версия {manifest.Version} установлена заново.");
+            }
+            else
+            {
+                var repaired = await Task.Run(() => VersionVerifier.Repair(manifest, packageDir, store));
+                SetStatus($"{display}: восстановлено файлов — {repaired}, проверка комплекта пройдена.");
+            }
         }
         catch (Exception ex)
         {
-            SetStatus($"{display}: восстановление не удалось — {ex.Message}");
+            SetStatus($"{display}: восстановление не удалось — {ex.Message}" +
+                      (ex is IOException ? " (закройте запущенную игру и повторите)" : string.Empty));
         }
         finally
         {
@@ -517,23 +567,29 @@ public partial class MainWindow : Window
         try
         {
             var progress = new Progress<MoveProgress>(p => SetStatus($"Перенос игры: {p.Stage}", p.Fraction));
-            var files = await Task.Run(() => GameMover.Move(current, target, progress));
+            var result = await Task.Run(() => GameMover.Move(current, target, progress));
             _settings.InstallRoot = target;
             _settings.Save();
-            SetStatus($"Игра перенесена: {target}. Файлов сверено: {files}.");
 
-            var deleteOld = MessageBox.Show($"Удалить старую папку?\n{current}", "Перенос игры",
-                MessageBoxButton.YesNo, MessageBoxImage.Question);
+            var leftover = result.ForeignInSource.Count == 0
+                ? string.Empty
+                : " В старой папке остались посторонние файлы: " + string.Join(", ", result.ForeignInSource) + ".";
+            SetStatus($"Игра перенесена: {target}. Файлов сверено: {result.Files}.{leftover}");
+
+            var deleteOld = MessageBox.Show(
+                $"Перенести данные игры в новую папку?\n\nУдаляются только каталоги channels и versions. " +
+                $"Посторонние файлы в старой папке останутся на месте.{leftover}",
+                "Перенос игры", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (deleteOld == MessageBoxResult.Yes)
             {
                 try
                 {
-                    GameMover.DeleteOld(current);
-                    SetStatus($"Игра перенесена: {target}. Старая папка удалена.");
+                    GameMover.DeleteManaged(current);
+                    SetStatus($"Игра перенесена: {target}. Данные игры в старой папке удалены.{leftover}");
                 }
                 catch (Exception ex)
                 {
-                    SetStatus($"Игра перенесена: {target}. Старую папку удалить не удалось — {ex.Message}");
+                    SetStatus($"Игра перенесена: {target}. Старые данные удалить не удалось — {ex.Message}");
                 }
             }
         }
@@ -565,6 +621,7 @@ public partial class MainWindow : Window
         if (busy)
         {
             ProgressBar.Value = 0;
+            LauncherUpdateButton.IsEnabled = false;
             _stable.Install.IsEnabled = false;
             _stable.Play.IsEnabled = false;
             _stable.Folder.IsEnabled = false;
