@@ -49,10 +49,15 @@
 
                 <WrapPanel Margin="0,14,0,8">
                     <Button Content="Проверить версии" Click="RefreshClick" Margin="0,0,8,6" x:Name="RefreshButton" />
+                    <Button Content="Перенести игру…" Click="MoveGameClick" Margin="0,0,8,6" x:Name="MoveGameButton" />
                     <Button Content="Папка установки" Click="OpenInstallFolderClick" Margin="0,0,8,6" />
                     <Button Content="Журналы" Click="OpenLogsClick" Margin="0,0,8,6" />
+                    <Button Content="Отчёт" Click="ReportClick" Margin="0,0,8,6" x:Name="ReportButton" />
                     <Button Content="Источник…" Click="BrowseSourceClick" Margin="0,0,8,6" />
                     <Button Content="Настроить папку" Click="ChangeFolderClick" Margin="0,0,0,6" />
+                    <CheckBox x:Name="SafeVideoCheck" Content="Безопасное видео" VerticalAlignment="Center"
+                              Margin="6,4,0,6" Foreground="{StaticResource MutedBrush}"
+                              Checked="SafeVideoChanged" Unchecked="SafeVideoChanged" />
                 </WrapPanel>
 
                 <TextBlock x:Name="SummaryText" Margin="0,0,0,10" FontSize="12"
@@ -135,7 +140,9 @@
                                         <Button x:Name="StablePlayButton" Content="Играть" Click="StablePlayClick"
                                                 Style="{StaticResource PrimaryButton}" Margin="0,4,8,0" />
                                         <Button x:Name="StableInstallButton" Click="StableInstallClick" Margin="0,4,8,0" />
-                                        <Button x:Name="StableFolderButton" Content="Папка" Click="StableFolderClick" Margin="0,4,0,0" />
+                                        <Button x:Name="StableFolderButton" Content="Папка" Click="StableFolderClick" Margin="0,4,8,0" />
+                                        <Button x:Name="StableVerifyButton" Content="Проверить" Click="StableVerifyClick" Margin="0,4,8,0" />
+                                        <Button x:Name="StableRollbackButton" Content="Откатить" Click="StableRollbackClick" Margin="0,4,0,0" Visibility="Collapsed" />
                                     </WrapPanel>
                                 </StackPanel>
                             </StackPanel>
@@ -168,7 +175,9 @@
                                         <Button x:Name="TestPlayButton" Content="Играть" Click="TestPlayClick"
                                                 Style="{StaticResource PrimaryButton}" Margin="0,4,8,0" />
                                         <Button x:Name="TestInstallButton" Click="TestInstallClick" Margin="0,4,8,0" />
-                                        <Button x:Name="TestFolderButton" Content="Папка" Click="TestFolderClick" Margin="0,4,0,0" />
+                                        <Button x:Name="TestFolderButton" Content="Папка" Click="TestFolderClick" Margin="0,4,8,0" />
+                                        <Button x:Name="TestVerifyButton" Content="Проверить" Click="TestVerifyClick" Margin="0,4,8,0" />
+                                        <Button x:Name="TestRollbackButton" Content="Откатить" Click="TestRollbackClick" Margin="0,4,0,0" Visibility="Collapsed" />
                                     </WrapPanel>
                                 </StackPanel>
                             </StackPanel>

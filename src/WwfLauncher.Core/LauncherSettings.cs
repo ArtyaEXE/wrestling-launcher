@@ -8,6 +8,7 @@ public sealed class LauncherSettings
     public string? InstallRoot { get; set; }
     public string? SourceRoot { get; set; }
     public bool SetupCompleted { get; set; }
+    public bool SafeVideo { get; set; }
 
     [JsonIgnore]
     public string EffectiveSourceRoot => string.IsNullOrWhiteSpace(SourceRoot) ? LauncherPaths.DefaultSourceRoot : SourceRoot;

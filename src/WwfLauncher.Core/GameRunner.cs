@@ -39,7 +39,7 @@ public sealed class GameRunner
         process.WaitForExit(10_000);
     }
 
-    public LaunchInfo Launch(string channel, string exePath, string workingDirectory)    {
+    public LaunchInfo Launch(string channel, string exePath, string workingDirectory, bool safeVideo = false)    {
         if (!File.Exists(exePath))
             throw new FileNotFoundException($"Исполняемый файл игры не найден: {exePath}");
 
@@ -66,6 +66,8 @@ public sealed class GameRunner
             RedirectStandardError = true,
         };
         startInfo.ArgumentList.Add("--main-menu");
+        if (safeVideo)
+            startInfo.ArgumentList.Add("--safe-video");
 
         writer.WriteLine($"[{DateTimeOffset.UtcNow:O}] канал: {Channels.Display(channel)}");
         writer.WriteLine($"exe: {exePath}");

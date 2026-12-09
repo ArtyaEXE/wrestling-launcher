@@ -42,6 +42,16 @@ public sealed class ChannelStore
         WriteAtomic(Path.Combine(dir, "current.txt"), version.ToString(CultureInfo.InvariantCulture));
     }
 
+    /// <summary>Возврат к предыдущей версии канала; текущая становится предыдущей.</summary>
+    public bool Rollback(string channel)
+    {
+        var previous = Previous(channel);
+        if (previous is null)
+            return false;
+        Activate(channel, previous.Value);
+        return true;
+    }
+
     private static int? ReadPointer(string path)
     {
         try

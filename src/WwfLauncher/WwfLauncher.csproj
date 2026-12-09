@@ -5,6 +5,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>WwfLauncher</AssemblyName>
     <RootNamespace>WwfLauncher</RootNamespace>
+    <Version>0.1.0</Version>
     <ApplicationIcon>Assets\launcher.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

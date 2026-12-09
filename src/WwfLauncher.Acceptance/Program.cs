@@ -118,6 +118,58 @@ internal static class Program
             File.Exists(stableExeAfter) && Hashing.Sha256File(stableExeAfter) == stableExeHash,
             stableExeHash);
 
+        // P2: проверка и восстановление файлов
+        var cleanReport = VersionVerifier.Verify(store, Channels.Test);
+        Check("проверка файлов чистая", cleanReport.Ok, $"проверено {cleanReport.Checked}");
+
+        var victim = Path.Combine(store.VersionDir(Channels.Test, 2), "data", "program", "rom.bin");
+        var rom = File.ReadAllBytes(victim);
+        rom[0] ^= 0xFF;
+        File.WriteAllBytes(victim, rom);
+        var damaged = VersionVerifier.Verify(store, Channels.Test);
+        Check("повреждённый файл найден", !damaged.Ok && damaged.Problems.Any(p => p.StartsWith("хеш")),
+            damaged.Problems.FirstOrDefault() ?? "проблем нет");
+        var repaired = VersionVerifier.Repair(test2, catalog.PackageDir(Channels.Test, 2), store);
+        Check("восстановление вернуло файл", repaired == 1 && VersionVerifier.Verify(store, Channels.Test).Ok,
+            $"восстановлено файлов: {repaired}");
+
+        // P2: откат и возврат
+        Check("есть предыдущая версия", store.Previous(Channels.Test) == 1,
+            store.Previous(Channels.Test)?.ToString() ?? "нет");
+        Check("откат выполнен", store.Rollback(Channels.Test) && store.Current(Channels.Test) == 1,
+            VersionText(store, Channels.Test));
+        var rollbackLaunch = LaunchAndStop(runner, store, Channels.Test);
+        Check("откат запускается", rollbackLaunch.Alive, rollbackLaunch.Detail);
+        Check("возврат на версию 2", store.Rollback(Channels.Test) && store.Current(Channels.Test) == 2,
+            VersionText(store, Channels.Test));
+
+        // P2: обновление при запущенной игре
+        store.Rollback(Channels.Test);
+        var running = runner.Launch(Channels.Test,
+            Path.Combine(store.VersionDir(Channels.Test, 1), "wwf_game.exe"),
+            Profiles.Ensure(LauncherPaths.ProfilesRoot, Channels.Test));
+        Check("игра версии 1 запущена", WaitAlive(running.ProcessId, TimeSpan.FromSeconds(10)),
+            $"PID {running.ProcessId}");
+        Install(installer, catalog, store, test2);
+        Check("обновление активировано при запущенной игре", store.Current(Channels.Test) == 2,
+            VersionText(store, Channels.Test));
+        Check("запущенная игра не остановлена обновлением", IsAlive(running.ProcessId), $"PID {running.ProcessId}");
+        runner.Stop(Channels.Test);
+        Thread.Sleep(500);
+
+        // P2: перенос папки установки
+        var moved = installRoot + "-moved";
+        var movedFiles = GameMover.Move(installRoot, moved);
+        Check("перенос скопировал и сверил файлы", movedFiles > 0 && Directory.Exists(moved), $"{movedFiles} файлов");
+        var movedStore = new ChannelStore(moved);
+        Check("после переноса версии целы", VersionVerifier.Verify(movedStore, Channels.Test).Ok, moved);
+        Check("указатели каналов перенесены",
+            movedStore.Current(Channels.Test) == 2 && movedStore.Current(Channels.Stable) == 1,
+            $"test={movedStore.Current(Channels.Test)}, stable={movedStore.Current(Channels.Stable)}");
+        GameMover.DeleteOld(installRoot);
+        Check("старая папка удалена после переноса", !Directory.Exists(installRoot), installRoot);
+        installRoot = moved;
+
         Console.WriteLine($"  Test №1: {test1.BuildId} · EXE {test1.Files.First(f => f.Path == "wwf_game.exe").Sha256}");
         Console.WriteLine($"  Test №2: {test2.BuildId} · EXE {test2.Files.First(f => f.Path == "wwf_game.exe").Sha256}");
         Console.WriteLine($"  Stable:  {stable1.BuildId} · EXE {stable1.Files.First(f => f.Path == "wwf_game.exe").Sha256}");

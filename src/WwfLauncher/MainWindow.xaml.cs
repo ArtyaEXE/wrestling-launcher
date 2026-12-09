@@ -27,6 +27,8 @@ public partial class MainWindow : Window
         public required Button Install { get; init; }
         public required Button Play { get; init; }
         public required Button Folder { get; init; }
+        public required Button Verify { get; init; }
+        public required Button Rollback { get; init; }
     }
 
     public MainWindow()
@@ -46,6 +48,8 @@ public partial class MainWindow : Window
             Install = StableInstallButton,
             Play = StablePlayButton,
             Folder = StableFolderButton,
+            Verify = StableVerifyButton,
+            Rollback = StableRollbackButton,
         };
         _test = new Card
         {
@@ -58,6 +62,8 @@ public partial class MainWindow : Window
             Install = TestInstallButton,
             Play = TestPlayButton,
             Folder = TestFolderButton,
+            Verify = TestVerifyButton,
+            Rollback = TestRollbackButton,
         };
 
         Loaded += (_, _) => Initialize();
@@ -71,10 +77,19 @@ public partial class MainWindow : Window
     private void Initialize()
     {
         _settings = LauncherSettings.Load();
+        SafeVideoCheck.IsChecked = _settings.SafeVideo;
         if (!_settings.SetupCompleted || string.IsNullOrWhiteSpace(_settings.InstallRoot))
             ShowSetup();
         else
             Refresh();
+    }
+
+    private void SafeVideoChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded)
+            return;
+        _settings.SafeVideo = SafeVideoCheck.IsChecked == true;
+        _settings.Save();
     }
 
     private void ShowSetup()
@@ -164,7 +179,12 @@ public partial class MainWindow : Window
             _settings.InstallRoot = target;
             _settings.SetupCompleted = true;
             _settings.Save();
-            SetStatus($"Папка установки: {target}");
+
+            // Уже установленную игру распознаём по указателям каналов: переносить файлы не нужно.
+            var existing = Directory.Exists(Path.Combine(target, "channels"));
+            SetStatus(existing
+                ? $"Подключена существующая установка: {target}"
+                : $"Папка установки: {target}");
             Refresh();
         }
         catch (Exception ex)
@@ -259,6 +279,14 @@ public partial class MainWindow : Window
         card.Play.Visibility = installed is null ? Visibility.Collapsed : Visibility.Visible;
         card.Play.IsEnabled = !_busy && installed is not null && store.CurrentVersionDir(card.Channel) is not null;
         card.Folder.IsEnabled = !_busy;
+
+        card.Verify.Visibility = installed is null ? Visibility.Collapsed : Visibility.Visible;
+        card.Verify.IsEnabled = !_busy && installed is not null && store.CurrentVersionDir(card.Channel) is not null;
+
+        var previous = store.Previous(card.Channel);
+        card.Rollback.Visibility = previous is not null && !_busy ? Visibility.Visible : Visibility.Collapsed;
+        card.Rollback.Content = previous is null ? "Откатить" : $"Откатить к {previous}";
+        card.Rollback.IsEnabled = !_busy && previous is not null;
     }
 
     private async void StableInstallClick(object sender, RoutedEventArgs e) => await InstallAsync(Channels.Stable);
@@ -323,8 +351,9 @@ public partial class MainWindow : Window
 
         try
         {
-            var info = _runner.Launch(channel, Path.Combine(versionDir, "wwf_game.exe"), profile);
-            SetStatus($"{Channels.Display(channel)}: игра запущена, PID {info.ProcessId}. Журнал: {info.LogPath}");
+            var info = _runner.Launch(channel, Path.Combine(versionDir, "wwf_game.exe"), profile, _settings.SafeVideo);
+            SetStatus($"{Channels.Display(channel)}: игра запущена, PID {info.ProcessId}. Журнал: {info.LogPath}" +
+                      (_settings.SafeVideo ? " (безопасный видео-режим)" : string.Empty));
         }
         catch (Exception ex)
         {
@@ -354,6 +383,171 @@ public partial class MainWindow : Window
 
     private void OpenLogsClick(object sender, RoutedEventArgs e) => OpenFolder(LauncherPaths.DiagnosticsRoot);
 
+    private void ReportClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.InstallRoot))
+        {
+            SetStatus("Сначала выберите папку установки.");
+            return;
+        }
+
+        try
+        {
+            var path = DiagnosticsReport.Write(_settings.InstallRoot, _settings.EffectiveSourceRoot,
+                LauncherPaths.DiagnosticsRoot, LauncherPaths.DiagnosticsRoot);
+            SetStatus("Отчёт сохранён: " + path);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Не удалось собрать отчёт — " + ex.Message);
+        }
+    }
+
+    private void StableVerifyClick(object sender, RoutedEventArgs e) => Verify(Channels.Stable);
+
+    private void TestVerifyClick(object sender, RoutedEventArgs e) => Verify(Channels.Test);
+
+    private async void Verify(string channel)
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_settings.InstallRoot))
+            return;
+
+        var display = Channels.Display(channel);
+        var store = new ChannelStore(_settings.InstallRoot);
+        var catalog = new SourceCatalog(_settings.EffectiveSourceRoot);
+        VerifyReport report;
+        try
+        {
+            report = await Task.Run(() => VersionVerifier.Verify(store, channel));
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"{display}: проверка не выполнена — {ex.Message}");
+            return;
+        }
+
+        if (report.Ok)
+        {
+            SetStatus($"{display}: проверено файлов {report.Checked}, повреждений нет.");
+            return;
+        }
+
+        var manifest = store.Current(channel) is { } version ? catalog.Get(channel, version) : null;
+        var canRepair = manifest is not null;
+        var detail = string.Join("\n", report.Problems.Take(8));
+        var answer = MessageBox.Show(
+            $"Проверка {display}, версия {report.Version}: проблем {report.Problems.Count}.\n\n{detail}" +
+            (canRepair ? "\n\nВосстановить недостающие и повреждённые файлы из локального источника?" : "\n\nЛокальный источник недоступен, восстановление невозможно."),
+            "Проверка файлов", canRepair ? MessageBoxButton.YesNo : MessageBoxButton.OK, MessageBoxImage.Warning);
+
+        if (answer != MessageBoxResult.Yes || manifest is null)
+        {
+            SetStatus($"{display}: найдено проблем — {report.Problems.Count}.");
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var packageDir = catalog.PackageDir(channel, manifest.Version);
+            var repaired = await Task.Run(() => VersionVerifier.Repair(manifest, packageDir, store));
+            SetStatus($"{display}: восстановлено файлов — {repaired}.");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"{display}: восстановление не удалось — {ex.Message}");
+        }
+        finally
+        {
+            SetBusy(false);
+            Refresh();
+        }
+    }
+
+    private void StableRollbackClick(object sender, RoutedEventArgs e) => Rollback(Channels.Stable);
+
+    private void TestRollbackClick(object sender, RoutedEventArgs e) => Rollback(Channels.Test);
+
+    private void Rollback(string channel)
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_settings.InstallRoot))
+            return;
+
+        var display = Channels.Display(channel);
+        var store = new ChannelStore(_settings.InstallRoot);
+        var previous = store.Previous(channel);
+        if (previous is null || !store.Rollback(channel))
+        {
+            SetStatus($"{display}: предыдущей версии нет.");
+            return;
+        }
+
+        SetStatus($"{display}: возврат к версии {previous}.");
+        Refresh();
+    }
+
+    private async void MoveGameClick(object sender, RoutedEventArgs e)
+    {
+        if (_busy || string.IsNullOrWhiteSpace(_settings.InstallRoot))
+            return;
+
+        var current = _settings.InstallRoot;
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Новая папка размещения игры",
+            InitialDirectory = Directory.GetParent(current)?.FullName ?? current,
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        var target = LauncherSettings.ResolveInstallRoot(dialog.FolderName, Path.GetFileName(current));
+        if (string.Equals(target, current, StringComparison.OrdinalIgnoreCase))
+        {
+            SetStatus("Новая папка совпадает с текущей.");
+            return;
+        }
+
+        var answer = MessageBox.Show($"Перенести игру в:\n{target}\n\nПрофили и настройки останутся в пользовательском каталоге.",
+            "Перенос игры", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (answer != MessageBoxResult.OK)
+            return;
+
+        SetBusy(true);
+        SetStatus("Перенос игры: подготовка", 0);
+        try
+        {
+            var progress = new Progress<MoveProgress>(p => SetStatus($"Перенос игры: {p.Stage}", p.Fraction));
+            var files = await Task.Run(() => GameMover.Move(current, target, progress));
+            _settings.InstallRoot = target;
+            _settings.Save();
+            SetStatus($"Игра перенесена: {target}. Файлов сверено: {files}.");
+
+            var deleteOld = MessageBox.Show($"Удалить старую папку?\n{current}", "Перенос игры",
+                MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (deleteOld == MessageBoxResult.Yes)
+            {
+                try
+                {
+                    GameMover.DeleteOld(current);
+                    SetStatus($"Игра перенесена: {target}. Старая папка удалена.");
+                }
+                catch (Exception ex)
+                {
+                    SetStatus($"Игра перенесена: {target}. Старую папку удалить не удалось — {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Перенос игры не выполнен — " + ex.Message);
+        }
+        finally
+        {
+            SetBusy(false);
+            Refresh();
+        }
+    }
+
     private void OnGameExited(string channel, int? code)
     {
         Dispatcher.Invoke(() =>
@@ -374,9 +568,13 @@ public partial class MainWindow : Window
             _stable.Install.IsEnabled = false;
             _stable.Play.IsEnabled = false;
             _stable.Folder.IsEnabled = false;
+            _stable.Verify.IsEnabled = false;
+            _stable.Rollback.IsEnabled = false;
             _test.Install.IsEnabled = false;
             _test.Play.IsEnabled = false;
             _test.Folder.IsEnabled = false;
+            _test.Verify.IsEnabled = false;
+            _test.Rollback.IsEnabled = false;
         }
     }
 
