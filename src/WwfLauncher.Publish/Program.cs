@@ -53,8 +53,6 @@ internal static class Program
         // публикации может уже указывать на другую ревизию, поэтому он — только запасной вариант.
         var buildInfoFile = Path.Combine(gameBuild, "build-info.txt");
         var sourceBuild = BuildInfo.Read(buildInfoFile);
-        if (sourceBuild is not null)
-            payloadEntries.Add((buildInfoFile, "source-build-info.txt"));
 
         var sourceRoot = Path.GetFullPath(options.SourceRoot ?? LauncherPaths.DefaultSourceRoot);
         var catalog = new SourceCatalog(sourceRoot);
