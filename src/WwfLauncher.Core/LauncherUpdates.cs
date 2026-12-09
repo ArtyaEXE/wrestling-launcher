@@ -13,6 +13,12 @@ public sealed record LauncherUpdateInfo(Version Version, string Directory);
 /// </summary>
 public static class LauncherUpdates
 {
+    private static readonly string[] RequiredFiles =
+    {
+        "WwfLauncher.exe",
+        "WwfLauncher.dll",
+        "WwfLauncher.runtimeconfig.json",
+    };
     public static string SourceRoot
     {
         get
@@ -65,6 +71,21 @@ public static class LauncherUpdates
         var files = document.RootElement.GetProperty("files").EnumerateArray().ToList();
         if (files.Count == 0)
             throw new InvalidDataException("Пустое обновление лаунчера.");
+
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var path = file.GetProperty("path").GetString() ?? "";
+            if (!paths.Add(path))
+                throw new InvalidDataException("Путь повторяется в обновлении: " + path);
+        }
+
+        // Неполный комплект не должен доходить до замены каталога: без этих файлов лаунчер не стартует.
+        foreach (var required in RequiredFiles)
+        {
+            if (!paths.Contains(required))
+                throw new InvalidDataException($"В обновлении нет обязательного файла: {required}");
+        }
 
         if (Directory.Exists(stagingRoot))
             Directory.Delete(stagingRoot, recursive: true);
@@ -133,7 +154,26 @@ public static class LauncherUpdates
     private const string Script = """
         param([int]$WaitPid, [string]$Target, [string]$Staging, [string]$Log)
         function Write-Log([string]$m) {
-            try { Add-Content -LiteralPath $Log -Value ("[{0:O}] {1}" -f (Get-Date).ToUniversalTime(), $m) } catch { }
+            try { Add-Content -LiteralPath $Log -Value ("[{0:O}] {1}" -f (Get-Date).ToUniversalTime(), $m) -Encoding UTF8 } catch { }
+        }
+        function Restore-Old([string]$Target, [string]$Old, $Proc) {
+            Write-Log 'новая версия не подтвердилась, возвращаю предыдущую'
+            if ($Proc -and -not $Proc.HasExited) { try { $Proc.Kill() } catch { } }
+            Start-Sleep -Milliseconds 800
+            try {
+                if (Test-Path -LiteralPath $Target) { Remove-Item -LiteralPath $Target -Recurse -Force -ErrorAction SilentlyContinue }
+                Move-Item -LiteralPath $Old -Destination $Target -ErrorAction Stop
+                Write-Log 'предыдущая версия возвращена'
+            } catch {
+                Write-Log ('не удалось вернуть предыдущую версию: ' + $_.Exception.Message)
+                return
+            }
+            try {
+                Start-Process -FilePath (Join-Path $Target 'WwfLauncher.exe') -ErrorAction Stop
+                Write-Log 'предыдущая версия запущена'
+            } catch {
+                Write-Log ('прежний EXE не запустился: ' + $_.Exception.Message)
+            }
         }
         Write-Log "ожидание выхода лаунчера PID=$WaitPid"
         $deadline = (Get-Date).AddSeconds(90)
@@ -171,9 +211,34 @@ public static class LauncherUpdates
             if (Test-Path -LiteralPath $old) { Move-Item -LiteralPath $old -Destination $Target -ErrorAction SilentlyContinue }
             exit 1
         }
-        Write-Log 'новая версия установлена, запуск'
-        Start-Process -FilePath (Join-Path $Target 'WwfLauncher.exe')
-        Start-Sleep -Seconds 3
+        Write-Log 'новая версия установлена, пробую запустить'
+        $proc = $null
+        try {
+            $proc = Start-Process -FilePath (Join-Path $Target 'WwfLauncher.exe') -PassThru -ErrorAction Stop
+        } catch {
+            Write-Log ('запуск новой версии не удался: ' + $_.Exception.Message)
+            Restore-Old $Target $old $null
+            exit 1
+        }
+        $confirmed = $false
+        $confirmDeadline = (Get-Date).AddSeconds(45)
+        while ((Get-Date) -lt $confirmDeadline) {
+            Start-Sleep -Milliseconds 500
+            try { $proc.Refresh() } catch { break }
+            if ($proc.HasExited) {
+                $code = 'неизвестен'
+                try { $code = $proc.ExitCode } catch { }
+                Write-Log "новая версия завершилась, код $code"
+                break
+            }
+            if ($proc.MainWindowHandle -ne 0) { $confirmed = $true; break }
+        }
+        if (-not $confirmed) {
+            Restore-Old $Target $old $proc
+            exit 1
+        }
+        Write-Log 'новая версия открыла окно, обновление подтверждено'
+        Start-Sleep -Seconds 2
         Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
         Write-Log 'готово'
         """;

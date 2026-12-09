@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using WwfLauncher.Core;
 
 namespace WwfLauncher.Acceptance;
@@ -132,6 +133,98 @@ internal static class Program
         var repaired = VersionVerifier.Repair(test2, catalog.PackageDir(Channels.Test, 2), store);
         Check("восстановление вернуло файл", repaired == 1 && VersionVerifier.Verify(store, Channels.Test).Ok,
             $"восстановлено файлов: {repaired}");
+
+        // P2: восстановление отклоняет чужую сборку того же номера до первой записи
+        var otherBuild = new PackageManifest
+        {
+            Channel = Channels.Test,
+            Version = test2.Version,
+            Commit = test2.Commit,
+            BuildId = "0000000-00000000",
+            ContentHash = new string('0', 64),
+            Exe = test2.Exe,
+            Files = test2.Files,
+        };
+        var test2Exe = Path.Combine(store.VersionDir(Channels.Test, 2), "wwf_game.exe");
+        var exeBeforeRejectedRepair = Hashing.Sha256File(test2Exe);
+        var otherBuildRejected = false;
+        try
+        {
+            VersionVerifier.Repair(otherBuild, catalog.PackageDir(Channels.Test, 2), store);
+        }
+        catch (InvalidOperationException)
+        {
+            otherBuildRejected = true;
+        }
+        Check("восстановление отклоняет другой build ID", otherBuildRejected, "отказ до записи");
+        Check("файлы не изменены после отказа",
+            Hashing.Sha256File(test2Exe) == exeBeforeRejectedRepair, exeBeforeRejectedRepair);
+        Check("комплект после отказа остаётся исправным", VersionVerifier.Verify(store, Channels.Test).Ok,
+            "проверка чистая");
+
+        // P2: неполный пакет самообновления не должен пройти подготовку
+        var incompleteUpdateDir = Path.Combine(LauncherPaths.LocalRoot, "acceptance-incomplete-update");
+        Directory.CreateDirectory(incompleteUpdateDir);
+        var readmePath = Path.Combine(incompleteUpdateDir, "readme.txt");
+        File.WriteAllText(readmePath, "x");
+        var incompleteManifest = new
+        {
+            version = "9.9.9.9",
+            files = new[]
+            {
+                new { path = "readme.txt", size = 1L, sha256 = Hashing.Sha256File(readmePath) },
+            },
+        };
+        File.WriteAllText(Path.Combine(incompleteUpdateDir, "launcher-update.json"),
+            JsonSerializer.Serialize(incompleteManifest));
+        var incompleteRejected = false;
+        try
+        {
+            LauncherUpdates.Stage(new LauncherUpdateInfo(new Version(9, 9, 9, 9), incompleteUpdateDir),
+                Path.Combine(LauncherPaths.LocalRoot, "acceptance-stage"));
+        }
+        catch (InvalidDataException)
+        {
+            incompleteRejected = true;
+        }
+        Check("неполный пакет обновления отвергнут", incompleteRejected, "нет WwfLauncher.exe");
+
+        // P2: сбой запуска новой версии возвращает прежний лаунчер
+        var updTarget = Path.Combine(LauncherPaths.LocalRoot, "acceptance-upd-target");
+        var updStaging = Path.Combine(LauncherPaths.LocalRoot, "acceptance-upd-staging");
+        if (Directory.Exists(updTarget)) Directory.Delete(updTarget, recursive: true);
+        if (Directory.Exists(updStaging)) Directory.Delete(updStaging, recursive: true);
+        Directory.CreateDirectory(updTarget);
+        File.WriteAllText(Path.Combine(updTarget, "WwfLauncher.exe"), "старая версия");
+        File.WriteAllText(Path.Combine(updTarget, "old-marker.txt"), "старый маркер");
+        Directory.CreateDirectory(updStaging);
+        File.WriteAllText(Path.Combine(updStaging, "WwfLauncher.exe"), "это не исполняемый файл");
+        File.WriteAllText(Path.Combine(updStaging, "new-marker.txt"), "новый маркер");
+
+        LauncherUpdates.LaunchUpdater(updTarget, updStaging, 999999);
+        var applyLog = Path.Combine(LauncherPaths.LocalRoot, "launcher-update", "apply.log");
+        var rollbackDeadline = DateTime.UtcNow.AddSeconds(90);
+        var rollbackLogged = false;
+        while (DateTime.UtcNow < rollbackDeadline)
+        {
+            if (File.Exists(applyLog)
+                && File.ReadAllText(applyLog).Contains("предыдущая версия возвращена", StringComparison.Ordinal))
+            {
+                rollbackLogged = true;
+                break;
+            }
+            Thread.Sleep(500);
+        }
+        Check("самообновление вернуло прежний лаунчер при сбое запуска",
+            rollbackLogged
+            && File.ReadAllText(Path.Combine(updTarget, "WwfLauncher.exe")) == "старая версия",
+            updTarget);
+        Check("неполная новая версия не осталась", !File.Exists(Path.Combine(updTarget, "new-marker.txt")),
+            updTarget);
+        Check("журнал обновления записал откат",
+            File.Exists(applyLog) && File.ReadAllText(applyLog).Contains("возвращаю предыдущую", StringComparison.Ordinal),
+            applyLog);
+
 
         // P2: откат и возврат
         Check("есть предыдущая версия", store.Previous(Channels.Test) == 1,

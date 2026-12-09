@@ -55,6 +55,20 @@ public static class VersionVerifier
         if (!Directory.Exists(dir))
             throw new InvalidOperationException("Каталог версии отсутствует — нужна полная установка из источника.");
 
+        // Сначала сверяем, что источник — та же сборка, что установлена. Иначе восстановление
+        // заменило бы исправные файлы чужими до того, как финальная проверка заметит разницу.
+        var installedManifestPath = Path.Combine(dir, Installer.ManifestFileName);
+        if (!File.Exists(installedManifestPath))
+            throw new InvalidOperationException(
+                "Нет манифеста установленной версии: проверка невозможна, установите версию заново.");
+
+        var installed = PackageManifest.Deserialize(File.ReadAllText(installedManifestPath));
+        if (!string.Equals(installed.BuildId, manifest.BuildId, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(installed.ContentHash, manifest.ContentHash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                $"Источник содержит другую сборку версии {manifest.Version} (build ID {manifest.BuildId}, установлена {installed.BuildId}). " +
+                "Восстановление отменено, файлы не изменены.");
+
         var payload = Path.Combine(packageDir, "payload");
         if (!Directory.Exists(payload))
             throw new DirectoryNotFoundException($"Нет пакета источника: {packageDir}");
