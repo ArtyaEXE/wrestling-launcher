@@ -22,6 +22,8 @@ public partial class MainWindow : Window
         public required TextBlock Installed { get; init; }
         public required TextBlock Available { get; init; }
         public required TextBlock Status { get; init; }
+        public required Expander NotesPanel { get; init; }
+        public required TextBlock Notes { get; init; }
         public required Button Install { get; init; }
         public required Button Play { get; init; }
         public required Button Folder { get; init; }
@@ -39,6 +41,8 @@ public partial class MainWindow : Window
             Installed = StableInstalledText,
             Available = StableAvailableText,
             Status = StableStatusText,
+            NotesPanel = StableNotesPanel,
+            Notes = StableNotesText,
             Install = StableInstallButton,
             Play = StablePlayButton,
             Folder = StableFolderButton,
@@ -49,6 +53,8 @@ public partial class MainWindow : Window
             Installed = TestInstalledText,
             Available = TestAvailableText,
             Status = TestStatusText,
+            NotesPanel = TestNotesPanel,
+            Notes = TestNotesText,
             Install = TestInstallButton,
             Play = TestPlayButton,
             Folder = TestFolderButton,
@@ -75,6 +81,7 @@ public partial class MainWindow : Window
     {
         SetupPanel.Visibility = Visibility.Visible;
         ChannelsPanel.Visibility = Visibility.Collapsed;
+        SummaryText.Text = string.Empty;
 
         var current = _settings.InstallRoot;
         if (string.IsNullOrWhiteSpace(current))
@@ -198,7 +205,8 @@ public partial class MainWindow : Window
 
         var store = new ChannelStore(_settings.InstallRoot);
         var catalog = new SourceCatalog(_settings.EffectiveSourceRoot);
-        SummaryText.Text = $"Папка установки: {_settings.InstallRoot}   ·   Источник: {catalog.SourceRoot}   ·   Профили: {LauncherPaths.ProfilesRoot}";
+        SummaryText.Text = $"Папка установки: {_settings.InstallRoot}";
+        SummaryText.ToolTip = $"{SummaryText.Text}\nИсточник: {catalog.SourceRoot}\nПрофили: {LauncherPaths.ProfilesRoot}";
 
         UpdateCard(_stable, store, catalog);
         UpdateCard(_test, store, catalog);
@@ -216,6 +224,10 @@ public partial class MainWindow : Window
         card.Available.Text = latest is null
             ? $"В источнике нет версий: {catalog.ChannelDir(card.Channel)}"
             : $"Доступно: версия {latest.Version} · {latest.BuildId}";
+
+        var notes = latest?.Notes ?? installedManifest?.Notes;
+        card.Notes.Text = notes ?? string.Empty;
+        card.NotesPanel.Visibility = string.IsNullOrWhiteSpace(notes) ? Visibility.Collapsed : Visibility.Visible;
 
         if (_runner.IsRunning(card.Channel))
             card.Status.Text = "Игра запущена.";
@@ -240,6 +252,11 @@ public partial class MainWindow : Window
             card.Install.IsEnabled = !_busy;
         }
 
+        card.Available.Visibility = installed is not null && installed == latest?.Version ? Visibility.Collapsed : Visibility.Visible;
+        card.Status.Visibility = string.IsNullOrEmpty(card.Status.Text) ? Visibility.Collapsed : Visibility.Visible;
+        card.Install.Visibility = installed is not null && installed == latest?.Version ? Visibility.Collapsed : Visibility.Visible;
+        card.Install.Style = (Style)FindResource(installed is null ? (object)"PrimaryButton" : typeof(Button));
+        card.Play.Visibility = installed is null ? Visibility.Collapsed : Visibility.Visible;
         card.Play.IsEnabled = !_busy && installed is not null && store.CurrentVersionDir(card.Channel) is not null;
         card.Folder.IsEnabled = !_busy;
     }
@@ -350,6 +367,7 @@ public partial class MainWindow : Window
     {
         _busy = busy;
         ProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        StatusPanel.Visibility = busy || !string.IsNullOrEmpty(StatusText.Text) ? Visibility.Visible : Visibility.Collapsed;
         if (busy)
         {
             ProgressBar.Value = 0;
@@ -365,6 +383,7 @@ public partial class MainWindow : Window
     private void SetStatus(string text, double? fraction = null)
     {
         StatusText.Text = text;
+        StatusPanel.Visibility = !string.IsNullOrEmpty(text) || fraction.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (fraction is { } value)
         {
             ProgressBar.Visibility = Visibility.Visible;

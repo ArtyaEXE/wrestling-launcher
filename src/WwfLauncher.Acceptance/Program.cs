@@ -46,8 +46,13 @@ internal static class Program
         var test2 = Required(catalog, Channels.Test, 2);
         var stable1 = Required(catalog, Channels.Stable, 1);
 
+        CheckPathBoundaries(installer, store, installRoot);
+
         Install(installer, catalog, store, test1);
         Check("Test №1 установлен", store.Current(Channels.Test) == 1, VersionText(store, Channels.Test));
+        Check("манифест версии сохранён для проверки файлов",
+            File.Exists(Path.Combine(store.VersionDir(Channels.Test, 1), Installer.ManifestFileName)),
+            store.VersionDir(Channels.Test, 1));
 
         var test1Exe = Path.Combine(store.VersionDir(Channels.Test, 1), "wwf_game.exe");
         Check("EXE Test №1 на месте", File.Exists(test1Exe), test1Exe);
@@ -70,8 +75,32 @@ internal static class Program
         var stableLaunch = LaunchAndStop(runner, store, Channels.Stable);
         Check("Stable запускается без консоли", stableLaunch.Alive, stableLaunch.Detail);
 
+        // Сбой активации: файлы Test №2 уже на месте, указатель не переключён.
+        var blocker = Path.Combine(store.ChannelDir(Channels.Test), "current.txt.tmp");
+        Directory.CreateDirectory(blocker);
+        var failed = false;
+        try
+        {
+            Install(installer, catalog, store, test2);
+        }
+        catch (Exception)
+        {
+            failed = true;
+        }
+
+        Check("сбой активации поймал ошибку", failed, "активация остановлена");
+        Check("прежняя версия осталась текущей", store.Current(Channels.Test) == 1, VersionText(store, Channels.Test));
+        Check("файлы Test №2 скопированы и помечены целыми",
+            Directory.Exists(store.VersionDir(Channels.Test, 2))
+            && File.Exists(Path.Combine(store.VersionDir(Channels.Test, 2), Installer.CompleteMarker)),
+            store.VersionDir(Channels.Test, 2));
+
+        var afterFailure = LaunchAndStop(runner, store, Channels.Test);
+        Check("прежняя версия запускается после сбоя", afterFailure.Alive, afterFailure.Detail);
+
+        Directory.Delete(blocker);
         Install(installer, catalog, store, test2);
-        Check("Test обновлён до №2", store.Current(Channels.Test) == 2, VersionText(store, Channels.Test));
+        Check("повтор завершил установку Test №2", store.Current(Channels.Test) == 2, VersionText(store, Channels.Test));
         Check("Test №1 сохранён на диске", Directory.Exists(store.VersionDir(Channels.Test, 1)),
             store.VersionDir(Channels.Test, 1));
         Check("предыдущая версия Test — №1", store.Previous(Channels.Test) == 1,
@@ -96,6 +125,43 @@ internal static class Program
         Console.WriteLine($"  профили: {LauncherPaths.ProfilesRoot}");
         Console.WriteLine($"  журналы: {LauncherPaths.DiagnosticsRoot}");
     }
+
+    /// <summary>Границы путей из манифеста: абсолютные пути, `..` и буквы диска не должны приниматься.</summary>
+    private static void CheckPathBoundaries(Installer installer, ChannelStore store, string installRoot)
+    {
+        var packageDir = Path.Combine(installRoot, "no-package");
+        var badPaths = new[] { "../escape.txt", "..\\escape.txt", "C:\\Windows\\evil.txt", "/etc/passwd", "data/../../escape.txt" };
+        foreach (var bad in badPaths)
+        {
+            var rejected = false;
+            try
+            {
+                installer.InstallAsync(BadManifest(bad), packageDir, store).GetAwaiter().GetResult();
+            }
+            catch (InvalidDataException)
+            {
+                rejected = true;
+            }
+            Check($"манифест с путём «{bad}» отвергнут", rejected, bad);
+        }
+
+        var outside = Path.Combine(Path.GetDirectoryName(installRoot)!, "escape.txt");
+        Check("файл вне корня не появился",
+            !File.Exists(Path.Combine(installRoot, "escape.txt")) && !File.Exists(outside),
+            outside);
+    }
+
+    private static PackageManifest BadManifest(string badPath) => new()
+    {
+        Channel = Channels.Test,
+        Version = 99,
+        Exe = "wwf_game.exe",
+        Files =
+        {
+            new PackageFile { Path = badPath, Size = 1, Sha256 = new string('a', 64) },
+            new PackageFile { Path = "wwf_game.exe", Size = 1, Sha256 = new string('b', 64) },
+        },
+    };
 
     private static PackageManifest Required(SourceCatalog catalog, string channel, int version) =>
         catalog.Get(channel, version)

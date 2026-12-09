@@ -19,6 +19,10 @@ public sealed class PackageManifest
     public int Version { get; set; }
     public string BuildId { get; set; } = "";
     public string Commit { get; set; } = "";
+    /// <summary>Откуда взята ревизия: сведения о сборке, аргумент публикации или HEAD рабочего дерева.</summary>
+    public string CommitSource { get; set; } = "";
+    /// <summary>Время сборки игры из build-info.txt; пусто, если сведений о сборке не было.</summary>
+    public string BuiltUtc { get; set; } = "";
     public DateTimeOffset CreatedUtc { get; set; }
     public string Exe { get; set; } = "wwf_game.exe";
     public string Notes { get; set; } = "";

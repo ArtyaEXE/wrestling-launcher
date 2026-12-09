@@ -5,8 +5,10 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>WwfLauncher</AssemblyName>
     <RootNamespace>WwfLauncher</RootNamespace>
+    <ApplicationIcon>Assets\launcher.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Assets\*.png;Assets\launcher.ico" />
     <ProjectReference Include="..\WwfLauncher.Core\WwfLauncher.Core.csproj" />
   </ItemGroup>
 </Project>

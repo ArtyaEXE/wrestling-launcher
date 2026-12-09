@@ -30,7 +30,9 @@ internal static class Program
         if (!Directory.Exists(gameBuild))
             throw new DirectoryNotFoundException($"Нет каталога сборки игры: {gameBuild}");
 
-        var arcadeRoot = ResolveArcadeRoot(gameBuild);
+        var arcadeRoot = options.Arcade is null ? ResolveArcadeRoot(gameBuild) : Path.GetFullPath(options.Arcade);
+        if (!Directory.Exists(arcadeRoot))
+            throw new DirectoryNotFoundException($"Нет каталога игры для ресурсов: {arcadeRoot}");
         var xlat = Path.Combine(gameBuild, "xlat");
         var payloadEntries = new List<(string Source, string Relative)>();
 
@@ -42,9 +44,12 @@ internal static class Program
         AddDirectory(payloadEntries, Path.Combine(arcadeRoot, "third_party", "orig", "IMG"), "data/images", required: true);
         AddDirectory(payloadEntries, Path.Combine(arcadeRoot, "build", "sounds"), "data/sounds", required: false);
 
-        var seed = new List<string>();
-        AddSeed(payloadEntries, seed, Path.Combine(gameBuild, "wwf.cmos"), "profile-seed/wwf.cmos");
-        AddSeed(payloadEntries, seed, Path.Combine(gameBuild, "quick.state"), "profile-seed/quick.state");
+        // Сведения о сборке пишет tools\build-test.cmd. HEAD рабочего дерева к моменту
+        // публикации может уже указывать на другую ревизию, поэтому он — только запасной вариант.
+        var buildInfoFile = Path.Combine(gameBuild, "build-info.txt");
+        var sourceBuild = BuildInfo.Read(buildInfoFile);
+        if (sourceBuild is not null)
+            payloadEntries.Add((buildInfoFile, "source-build-info.txt"));
 
         var sourceRoot = Path.GetFullPath(options.SourceRoot ?? LauncherPaths.DefaultSourceRoot);
         var catalog = new SourceCatalog(sourceRoot);
@@ -59,7 +64,10 @@ internal static class Program
         var payloadDir = Path.Combine(temp, "payload");
         Directory.CreateDirectory(payloadDir);
 
-        var commit = options.Commit ?? GitInfo.ResolveCommit(arcadeRoot) ?? "unknown";
+        var commit = options.Commit ?? sourceBuild?.Commit ?? GitInfo.ResolveCommit(arcadeRoot) ?? "unknown";
+        var commitSource = options.Commit is not null ? "аргумент --commit"
+            : sourceBuild is not null ? "сведения о сборке"
+            : "запасной вариант: HEAD рабочего дерева";
         var createdUtc = DateTimeOffset.UtcNow;
 
         // Штамп сборки различает публикации одной ревизии и попадает в проверенный комплект.
@@ -100,13 +108,14 @@ internal static class Program
                 Channel = options.Channel,
                 Version = version,
                 Commit = commit,
+                CommitSource = commitSource,
+                BuiltUtc = sourceBuild?.BuiltUtc ?? string.Empty,
                 BuildId = $"{commit}-{contentHash[..8]}",
                 CreatedUtc = createdUtc,
                 Exe = "wwf_game.exe",
                 Notes = options.Notes,
                 ContentHash = contentHash,
                 Files = files,
-                Seed = seed,
             };
             File.WriteAllText(Path.Combine(temp, "manifest.json"), manifest.Serialize());
             Directory.Move(temp, packageDir);
@@ -116,7 +125,9 @@ internal static class Program
             Console.WriteLine($"  файлов:     {files.Count}");
             Console.WriteLine($"  объём:      {total:N0} байт");
             Console.WriteLine($"  build ID:   {manifest.BuildId}");
-            Console.WriteLine($"  коммит:     {commit}");
+            Console.WriteLine($"  коммит:     {commit} ({commitSource})");
+            if (!string.IsNullOrEmpty(manifest.BuiltUtc))
+                Console.WriteLine($"  сборка:     {manifest.BuiltUtc}");
             Console.WriteLine($"  EXE SHA-256: {files.First(f => f.Path == "wwf_game.exe").Sha256}");
             Console.WriteLine($"  содержимое: {contentHash}");
             if (!string.IsNullOrWhiteSpace(manifest.Notes))
@@ -176,14 +187,6 @@ internal static class Program
         }
     }
 
-    private static void AddSeed(List<(string, string)> entries, List<string> seed, string source, string relative)
-    {
-        if (!File.Exists(source))
-            return;
-        entries.Add((source, relative));
-        seed.Add(relative);
-    }
-
     private static void TryDelete(string dir)
     {
         try
@@ -207,6 +210,7 @@ internal static class Program
         public int? Version { get; private set; }
         public string Notes { get; private set; } = "";
         public string? Commit { get; private set; }
+        public string? Arcade { get; private set; }
 
         public static Options Parse(string[] args)
         {
@@ -234,10 +238,13 @@ internal static class Program
                     case "--commit":
                         options.Commit = Next(args, ref i, arg);
                         break;
+                    case "--arcade":
+                        options.Arcade = Next(args, ref i, arg);
+                        break;
                     case "--help":
                     case "-h":
                         throw new ArgumentException(
-                            "publish-local-test --channel test|stable --game-build <arcade>\\build\\game [--source <dir>] [--version N] [--notes \"текст\"] [--commit sha]");
+                            "publish-local-test --channel test|stable --game-build <arcade>\\build\\game [--arcade <arcade>] [--source <dir>] [--version N] [--notes \"текст\"] [--commit sha]");
                     default:
                         throw new ArgumentException($"неизвестный аргумент: {arg}");
                 }
