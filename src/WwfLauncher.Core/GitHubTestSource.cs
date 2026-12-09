@@ -11,17 +11,6 @@ public sealed record GitHubTestUpdate(GitHubTestPackage Package, long ArchiveId)
 
 public sealed class GitHubTestSource(HttpClient http, string repository, string publicKey, string? token)
 {
-    public static string? ConfiguredRepository => Environment.GetEnvironmentVariable("WWF_GITHUB_TEST_REPO");
-
-    public static GitHubTestSource FromEnvironment(HttpClient http)
-    {
-        var repo = ConfiguredRepository ?? throw new InvalidOperationException("Укажите WWF_GITHUB_TEST_REPO.");
-        var keyPath = Environment.GetEnvironmentVariable("WWF_GITHUB_TEST_PUBLIC_KEY")
-                      ?? throw new InvalidOperationException("Укажите путь WWF_GITHUB_TEST_PUBLIC_KEY.");
-        return new GitHubTestSource(http, repo, File.ReadAllText(keyPath),
-            Environment.GetEnvironmentVariable("WWF_GITHUB_TOKEN"));
-    }
-
     private string RepoPath()
     {
         var parts = repository.Split('/');

@@ -49,6 +49,7 @@
 
                 <WrapPanel Margin="0,14,0,8">
                     <Button Content="Проверить версии" Click="RefreshClick" Margin="0,0,8,6" x:Name="RefreshButton" />
+                    <Button Content="Доступ к Test…" Click="GitHubAccessClick" Margin="0,0,8,6" />
                     <Button Content="Обновить лаунчер" Click="UpdateLauncherClick" Margin="0,0,8,6" x:Name="LauncherUpdateButton" Visibility="Collapsed" Style="{StaticResource PrimaryButton}" />
                     <Button Content="Перенести игру…" Click="MoveGameClick" Margin="0,0,8,6" x:Name="MoveGameButton" />
                     <Button Content="Папка установки" Click="OpenInstallFolderClick" Margin="0,0,8,6" />
