@@ -1,0 +1,162 @@
+using System.Diagnostics;
+using WwfLauncher.Core;
+
+namespace WwfLauncher.Acceptance;
+
+/// <summary>
+/// Приёмка P1 без интерфейса: установка Test №1 в выбранную папку, запуск без консоли,
+/// публикация/установка Test №2, обновление и проверка того, что Stable сохранил сборку и профиль.
+/// </summary>
+internal static class Program
+{
+    private static int _failures;
+
+    private static int Main(string[] args)
+    {
+        var baseFolder = args.Length > 0 ? args[0] : Path.Combine(LauncherPaths.LocalRoot, "acceptance", "Games");
+        var sourceRoot = args.Length > 1 ? args[1] : LauncherPaths.DefaultSourceRoot;
+
+        try
+        {
+            Run(baseFolder, sourceRoot);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("ИСКЛЮЧЕНИЕ: " + ex);
+            _failures++;
+        }
+
+        Console.WriteLine(_failures == 0 ? "ИТОГ: OK" : $"ИТОГ: ошибок {_failures}");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Run(string baseFolder, string sourceRoot)
+    {
+        var installRoot = LauncherSettings.ResolveInstallRoot(baseFolder, LauncherPaths.DefaultFolderName);
+        var expected = Path.Combine(baseFolder, LauncherPaths.DefaultFolderName);
+        Check("имя папки подставлено автоматически",
+            string.Equals(installRoot, expected, StringComparison.OrdinalIgnoreCase), installRoot);
+
+        var store = new ChannelStore(installRoot);
+        var catalog = new SourceCatalog(sourceRoot);
+        var installer = new Installer();
+        var runner = new GameRunner(LauncherPaths.DiagnosticsRoot);
+
+        var test1 = Required(catalog, Channels.Test, 1);
+        var test2 = Required(catalog, Channels.Test, 2);
+        var stable1 = Required(catalog, Channels.Stable, 1);
+
+        Install(installer, catalog, store, test1);
+        Check("Test №1 установлен", store.Current(Channels.Test) == 1, VersionText(store, Channels.Test));
+
+        var test1Exe = Path.Combine(store.VersionDir(Channels.Test, 1), "wwf_game.exe");
+        Check("EXE Test №1 на месте", File.Exists(test1Exe), test1Exe);
+
+        var testLaunch1 = LaunchAndStop(runner, store, Channels.Test);
+        Check("Test №1 запускается без консоли", testLaunch1.Alive, testLaunch1.Detail);
+        Check("журнал запуска записался", testLaunch1.LogOk, testLaunch1.LogPath);
+
+        var stableProfile = Profiles.Ensure(LauncherPaths.ProfilesRoot, Channels.Stable);
+        const string markerName = "acceptance-marker.txt";
+        var marker = Path.Combine(stableProfile, markerName);
+        File.WriteAllText(marker, "настройки Stable до обновления Test\n");
+
+        Install(installer, catalog, store, stable1);
+        Check("Stable установлен", store.Current(Channels.Stable) == 1, VersionText(store, Channels.Stable));
+
+        var stableExe = Path.Combine(store.VersionDir(Channels.Stable, 1), "wwf_game.exe");
+        var stableExeHash = Hashing.Sha256File(stableExe);
+
+        var stableLaunch = LaunchAndStop(runner, store, Channels.Stable);
+        Check("Stable запускается без консоли", stableLaunch.Alive, stableLaunch.Detail);
+
+        Install(installer, catalog, store, test2);
+        Check("Test обновлён до №2", store.Current(Channels.Test) == 2, VersionText(store, Channels.Test));
+        Check("Test №1 сохранён на диске", Directory.Exists(store.VersionDir(Channels.Test, 1)),
+            store.VersionDir(Channels.Test, 1));
+        Check("предыдущая версия Test — №1", store.Previous(Channels.Test) == 1,
+            store.Previous(Channels.Test)?.ToString() ?? "нет");
+
+        var testLaunch2 = LaunchAndStop(runner, store, Channels.Test);
+        Check("Test №2 запускается без консоли", testLaunch2.Alive, testLaunch2.Detail);
+
+        Check("Stable сохранил версию", store.Current(Channels.Stable) == 1, VersionText(store, Channels.Stable));
+        Check("Stable сохранил профиль", File.Exists(marker) && File.ReadAllText(marker).Contains("до обновления"),
+            marker);
+        var stableExeAfter = Path.Combine(store.VersionDir(Channels.Stable, 1), "wwf_game.exe");
+        Check("файлы Stable не подменены", File.Exists(stableExeAfter), store.VersionDir(Channels.Stable, 1));
+        Check("EXE Stable не изменился",
+            File.Exists(stableExeAfter) && Hashing.Sha256File(stableExeAfter) == stableExeHash,
+            stableExeHash);
+
+        Console.WriteLine($"  Test №1: {test1.BuildId} · EXE {test1.Files.First(f => f.Path == "wwf_game.exe").Sha256}");
+        Console.WriteLine($"  Test №2: {test2.BuildId} · EXE {test2.Files.First(f => f.Path == "wwf_game.exe").Sha256}");
+        Console.WriteLine($"  Stable:  {stable1.BuildId} · EXE {stable1.Files.First(f => f.Path == "wwf_game.exe").Sha256}");
+        Console.WriteLine($"  папка установки: {installRoot}");
+        Console.WriteLine($"  профили: {LauncherPaths.ProfilesRoot}");
+        Console.WriteLine($"  журналы: {LauncherPaths.DiagnosticsRoot}");
+    }
+
+    private static PackageManifest Required(SourceCatalog catalog, string channel, int version) =>
+        catalog.Get(channel, version)
+        ?? throw new InvalidOperationException($"нет версии {version} канала {channel} в {catalog.SourceRoot}");
+
+    private static void Install(Installer installer, SourceCatalog catalog, ChannelStore store, PackageManifest manifest)
+    {
+        installer.InstallAsync(manifest, catalog.PackageDir(manifest.Channel, manifest.Version), store)
+            .GetAwaiter().GetResult();
+    }
+
+    private sealed record LaunchResult(bool Alive, bool LogOk, string LogPath, string Detail);
+
+    private static LaunchResult LaunchAndStop(GameRunner runner, ChannelStore store, string channel)
+    {
+        var versionDir = store.CurrentVersionDir(channel)
+                         ?? throw new InvalidOperationException($"нет установленной версии {channel}");
+        var profile = Profiles.Ensure(LauncherPaths.ProfilesRoot, channel);
+        var info = runner.Launch(channel, Path.Combine(versionDir, "wwf_game.exe"), profile);
+
+        var alive = WaitAlive(info.ProcessId, TimeSpan.FromSeconds(10));
+        runner.Stop(channel);
+        Thread.Sleep(500);
+
+        var logOk = File.Exists(info.LogPath) && File.ReadAllText(info.LogPath).Contains("канал:");
+        return new LaunchResult(alive, logOk, info.LogPath,
+            $"PID {info.ProcessId}, профиль {profile}, журнал {info.LogPath}");
+    }
+
+    private static bool WaitAlive(int pid, TimeSpan timeout)
+    {
+        var end = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < end)
+        {
+            if (!IsAlive(pid))
+                return false;
+            Thread.Sleep(500);
+        }
+        return IsAlive(pid);
+    }
+
+    private static bool IsAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static string VersionText(ChannelStore store, string channel) =>
+        store.Current(channel)?.ToString() ?? "не установлено";
+
+    private static void Check(string name, bool ok, string detail)
+    {
+        Console.WriteLine($"[{(ok ? "OK" : "FAIL")}] {name} — {detail}");
+        if (!ok)
+            _failures++;
+    }
+}

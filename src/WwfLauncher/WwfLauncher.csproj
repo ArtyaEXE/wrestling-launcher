@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>WwfLauncher</AssemblyName>
+    <RootNamespace>WwfLauncher</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\WwfLauncher.Core\WwfLauncher.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,113 @@
+<Window x:Class="WwfLauncher.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WWF · Лаунчер"
+        Height="640" Width="1000"
+        MinWidth="900" MinHeight="560"
+        Background="{StaticResource WindowBrush}"
+        WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="WWF · Лаунчер" FontSize="28" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock x:Name="SummaryText" Margin="0,6,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Обновить" Click="RefreshClick" Margin="0,0,8,0" />
+                <Button Content="Папка установки" Click="OpenInstallFolderClick" Margin="0,0,8,0" />
+                <Button Content="Журналы" Click="OpenLogsClick" Margin="0,0,8,0" />
+                <Button Content="Источник…" Click="BrowseSourceClick" Margin="0,0,8,0" />
+                <Button Content="Настроить папку" Click="ChangeFolderClick" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Border x:Name="SetupPanel" Style="{StaticResource Card}" Visibility="Collapsed" VerticalAlignment="Top">
+                <StackPanel MaxWidth="760" HorizontalAlignment="Left">
+                    <TextBlock Text="Куда установить игру" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                    <TextBlock Margin="0,8,0,18" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                               Text="Выберите диск или папку и подтвердите имя. Имя подставляется автоматически; если выбрана уже готовая папка WWF-WrestleMania, оно не дублируется." />
+
+                    <TextBlock Text="Папка размещения" />
+                    <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="BaseFolderBox" TextChanged="SetupChanged" />
+                        <Button Grid.Column="1" Content="Обзор" Click="BrowseFolderClick" Margin="8,0,0,0" />
+                    </Grid>
+
+                    <TextBlock Text="Имя папки" Margin="0,14,0,4" />
+                    <TextBox x:Name="FolderNameBox" Width="380" HorizontalAlignment="Left" Text="WWF-WrestleMania" TextChanged="SetupChanged" />
+
+                    <TextBlock x:Name="PreviewText" Margin="0,16,0,0" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="SetupErrorText" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" Margin="0,8,0,0" />
+
+                    <Button x:Name="ConfirmSetupButton" Content="Подтвердить папку" Style="{StaticResource PrimaryButton}"
+                            Click="ConfirmSetupClick" HorizontalAlignment="Left" Margin="0,18,0,0" Padding="18,10" />
+                </StackPanel>
+            </Border>
+
+            <Grid x:Name="ChannelsPanel" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="18" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Stable" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                        <TextBlock x:Name="StableInstalledText" Margin="0,14,0,0" />
+                        <TextBlock x:Name="StableAvailableText" Margin="0,4,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="StableStatusText" Margin="0,14,0,0" MinHeight="38" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button x:Name="StableInstallButton" Click="StableInstallClick" MinWidth="200" />
+                            <Button x:Name="StablePlayButton" Content="Играть" Click="StablePlayClick" Margin="8,0,0,0" />
+                            <Button x:Name="StableFolderButton" Content="Папка" Click="StableFolderClick" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Test" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                        <TextBlock x:Name="TestInstalledText" Margin="0,14,0,0" />
+                        <TextBlock x:Name="TestAvailableText" Margin="0,4,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="TestStatusText" Margin="0,14,0,0" MinHeight="38" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button x:Name="TestInstallButton" Click="TestInstallClick" MinWidth="200" />
+                            <Button x:Name="TestPlayButton" Content="Играть" Click="TestPlayClick" Margin="8,0,0,0" />
+                            <Button x:Name="TestFolderButton" Content="Папка" Click="TestFolderClick" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <Border Grid.Row="2" Background="{StaticResource PanelBrush}" BorderBrush="#3D3730" BorderThickness="1"
+                CornerRadius="6" Padding="12,8" Margin="0,18,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                <ProgressBar x:Name="ProgressBar" Grid.Column="1" Width="200" Height="6" Margin="12,0,0,0"
+                             Minimum="0" Maximum="1" Visibility="Collapsed" Background="#3A342D" Foreground="{StaticResource AccentBrush}" BorderThickness="0" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -6,3 +6,7 @@ source/
 *.user
 *.suo
 artifacts/
+.dotnet/
+.appdata/
+.nuget-packages/
+.local/

@@ -20,7 +20,10 @@
 
 Windows 11 x64, .NET SDK 9.0.307 (закреплён в `global.json`). Целевой рантайм —
 `net9.0-windows` без установленного .NET 10; переход на .NET 10 LTS запланирован
-до P2. Лаунчер публикуется self-contained `win-x64`, игроку ставить рантайм не нужно.
+до P2. Плановый выпуск — self-contained `win-x64`; его сборка требует доступа к
+nuget.org за пакетом рантайма, поэтому до появления сети в песочнице используется
+framework-dependent публикация, которой нужен .NET Desktop Runtime 9 на машине
+разработчика.
 
 ## Сборка и запуск
 
@@ -29,10 +32,17 @@ dotnet build src/WwfLauncher -c Release
 dotnet run --project src/WwfLauncher -c Release
 ```
 
-Публикация лаунчера:
+Публикация лаунчера для ревью (framework-dependent):
 
 ```powershell
-dotnet publish src/WwfLauncher -c Release -r win-x64 --self-contained true -o dist/win-x64
+dotnet publish src/WwfLauncher -c Release -o dist/win-x64
+dist\win-x64\WwfLauncher.exe
+```
+
+Self-contained вариант (когда доступен nuget.org):
+
+```powershell
+dotnet publish src/WwfLauncher -c Release -r win-x64 --self-contained true -o dist/win-x64-self
 ```
 
 ## Публикация Test
@@ -42,8 +52,9 @@ tools\publish-test.cmd "Краткое описание изменений"
 ```
 
 Сборка игры должна уже быть в `..\arcade\build\game` (`tools\build_game.cmd` в игровом
-репозитории). Команда кладёт неизменяемую версию в `%LOCALAPPDATA%\WWF\source\test\<N>\`
-с манифестом: список файлов, SHA-256, build ID, коммит источника, заметки.
+репозитории); другой каталог задаётся переменной `WWF_GAME_BUILD`. Команда кладёт
+неизменяемую версию в `%LOCALAPPDATA%\WWF\source\test\<N>\` с манифестом: список файлов,
+SHA-256, build ID, коммит источника, заметки.
 
 ## Приёмка P1
 
@@ -51,5 +62,14 @@ tools\publish-test.cmd "Краткое описание изменений"
 dotnet run --project src/WwfLauncher.Acceptance -c Release -- <папка-установки>
 ```
 
-Проверка проходит установку Test №1, запуск игры, публикацию Test №2, обновление,
-повторный запуск и контроль того, что Stable сохранил сборку и профиль.
+Переменная `WWF_LAUNCHER_HOME` переносит данные лаунчера целиком (источник, установки,
+профили, журналы) в указанный каталог — это удобно для приёмки на отдельной папке:
+
+```powershell
+$env:WWF_LAUNCHER_HOME = "$PWD\.local"
+dotnet run --project src/WwfLauncher.Acceptance -c Release -- "$PWD\.local\acceptance\Games"
+```
+
+Проверка проходит установку Test №1, запуск игры, установку Stable, публикацию/установку
+Test №2, обновление, повторный запуск и контроль того, что Stable сохранил сборку и профиль.
+
