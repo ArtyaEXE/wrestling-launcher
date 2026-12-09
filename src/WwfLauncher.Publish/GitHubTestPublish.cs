@@ -31,6 +31,12 @@ internal static class GitHubTestPublish
             || manifest.Exe != "wwf_game.exe"
             || !string.Equals(manifest.ContentHash, Hashing.ContentHash(manifest.Files), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Нужен пакет Test указанной версии без файлов профиля.");
+        if (manifest.Files.Any(file => string.Equals(Path.GetFileName(file.Path), "coop-partner.txt", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("В публичный релиз нельзя включать личный код пары.");
+        if (!manifest.Files.Any(file => file.Path == "coop-relay.txt") ||
+            !Uri.TryCreate(File.ReadAllText(Path.Combine(packageDir, "payload", "coop-relay.txt")).Trim(), UriKind.Absolute, out var relay) ||
+            relay.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(relay.Host))
+            throw new InvalidDataException("В пакете нужен coop-relay.txt с HTTPS-адресом релея.");
 
         Directory.CreateDirectory(destination);
         var archivePath = Path.Combine(destination, GitHubTestPackage.ArchiveName);

@@ -43,6 +43,7 @@ internal static class Program
 
         AddFile(payloadEntries, Path.Combine(gameBuild, "wwf_game.exe"), "wwf_game.exe");
         AddFile(payloadEntries, Path.Combine(gameBuild, "SDL2.dll"), "SDL2.dll");
+        AddFile(payloadEntries, Path.Combine(arcadeRoot, "relay", "endpoint.txt"), "coop-relay.txt");
         AddFile(payloadEntries, Path.Combine(xlat, "rom.bin"), "data/program/rom.bin");
         AddFile(payloadEntries, Path.Combine(xlat, "symbols.txt"), "data/program/symbols.txt");
         AddDirectory(payloadEntries, Path.Combine(xlat, "gen"), "data/gen", required: true);
